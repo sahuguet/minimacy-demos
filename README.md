@@ -25,7 +25,7 @@ A NYC-subway countdown board for an 800×480 display. It shows real-time departu
 | Folder | What |
 |---|---|
 | [`mta-board/`](mta-board/) | The app (`mta.board.mcy`) and `transit.ui`, a small widget library for transit displays: themes, fonts and font scaling, text fitting, route bullets, status tags, scrolling ticker |
-| [`raspberry-pi/`](raspberry-pi/) | Running it on a Raspberry Pi 4: a bare-metal SD card (Minimacy only, no Linux), or Raspberry Pi OS. Includes a rebuilt Minimacy image with an 800×480 screen mode and the patch for it. |
+| [`raspberry-pi/`](raspberry-pi/) | Running it on a Raspberry Pi 4 (ready-made SD card zip under [Releases](https://github.com/sahuguet/minimacy-demos/releases/latest)): a bare-metal SD card (Minimacy only, no Linux), or Raspberry Pi OS. Includes a rebuilt Minimacy image with an 800×480 screen mode and the patch for it. |
 | [`NOTES.md`](NOTES.md) | What Minimacy's graphics and fonts can and can't do, how to design a transit UI library around that, porting notes, and size/memory measurements |
 | [`skills/minimacy/`](skills/minimacy/) | A [Claude skill](https://docs.claude.com/en/docs/claude-code/skills) with practical knowledge of Minimacy, so Claude can work with the language and its tools reliably |
 

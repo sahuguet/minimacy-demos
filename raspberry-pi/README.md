@@ -27,7 +27,7 @@ A15            # stop id from all_stops.json (R16 = Times Sq-42 St)
 ## A. Bare metal on a Raspberry Pi 4
 
 1. Format a microSD card as **FAT32** with a Master Boot Record. On a Mac: Disk Utility → select the card device → Erase → Format "MS-DOS (FAT)", Scheme "Master Boot Record". This erases the card.
-2. Put the files on it. `make-sd-card.sh` combines the platform files in `sd-card/` with the board from `../mta-board/`:
+2. Put the files on it. Either download `mta-board-sd-card-pi4-800x480.zip` from the [latest release](https://github.com/sahuguet/minimacy-demos/releases/latest), unzip it, and copy the **contents** of `mta-board-sd-card/` to the card. Or build the files yourself: `make-sd-card.sh` combines the platform files in `sd-card/` with the board from `../mta-board/`:
    ```sh
    sh raspberry-pi/make-sd-card.sh "/Volumes/NO NAME"     # your card's volume name
    ```
