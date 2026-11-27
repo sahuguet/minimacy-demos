@@ -1,0 +1,234 @@
+{
+ "id": "A15N",
+ "name": "125 St",
+ "stopTimes": [
+  {
+   "trip": {
+    "route": {
+     "id": "A",
+     "color": "0062CF"
+    },
+    "destination": {
+     "name": "Inwood-207 St"
+    }
+   },
+   "departure": {
+    "time": "1795730805"
+   },
+   "arrival": {
+    "time": "1795730805"
+   },
+   "headsign": "Uptown and The Bronx",
+   "track": "A4"
+  },
+  {
+   "trip": {
+    "route": {
+     "id": "C",
+     "color": "0062CF"
+    },
+    "destination": {
+     "name": "168 St"
+    }
+   },
+   "departure": {
+    "time": "1795730869"
+   },
+   "arrival": {
+    "time": "1795730869"
+   },
+   "headsign": "Uptown and The Bronx",
+   "track": "A2"
+  },
+  {
+   "trip": {
+    "route": {
+     "id": "A",
+     "color": "0062CF"
+    },
+    "destination": {
+     "name": "Inwood-207 St"
+    }
+   },
+   "departure": {
+    "time": "1795730928"
+   },
+   "arrival": {
+    "time": "1795730928"
+   },
+   "headsign": "Uptown and The Bronx",
+   "track": "A4"
+  },
+  {
+   "trip": {
+    "route": {
+     "id": "D",
+     "color": "EB6800"
+    },
+    "destination": {
+     "name": "Norwood-205 St"
+    }
+   },
+   "departure": {
+    "time": "1795731547"
+   },
+   "arrival": {
+    "time": "1795731547"
+   },
+   "headsign": "Uptown and The Bronx",
+   "track": "A4"
+  },
+  {
+   "trip": {
+    "route": {
+     "id": "C",
+     "color": "0062CF"
+    },
+    "destination": {
+     "name": "168 St"
+    }
+   },
+   "departure": {
+    "time": "1795731852"
+   },
+   "arrival": {
+    "time": "1795731852"
+   },
+   "headsign": "Uptown and The Bronx",
+   "track": "A2"
+  },
+  {
+   "trip": {
+    "route": {
+     "id": "A",
+     "color": "0062CF"
+    },
+    "destination": {
+     "name": "Inwood-207 St"
+    }
+   },
+   "departure": {
+    "time": "1795731962"
+   },
+   "arrival": {
+    "time": "1795731962"
+   },
+   "headsign": "Uptown and The Bronx",
+   "track": "A4"
+  },
+  {
+   "trip": {
+    "route": {
+     "id": "A",
+     "color": "0062CF"
+    },
+    "destination": {
+     "name": "Inwood-207 St"
+    }
+   },
+   "departure": {
+    "time": "1795732317"
+   },
+   "arrival": {
+    "time": "1795732317"
+   },
+   "headsign": "Uptown and The Bronx",
+   "track": "A4"
+  },
+  {
+   "trip": {
+    "route": {
+     "id": "C",
+     "color": "0062CF"
+    },
+    "destination": {
+     "name": "168 St"
+    }
+   },
+   "departure": {
+    "time": "1795732369"
+   },
+   "arrival": {
+    "time": "1795732369"
+   },
+   "headsign": "Uptown and The Bronx",
+   "track": "A2"
+  },
+  {
+   "trip": {
+    "route": {
+     "id": "D",
+     "color": "EB6800"
+    },
+    "destination": {
+     "name": "Norwood-205 St"
+    }
+   },
+   "departure": {
+    "time": "1795732406"
+   },
+   "arrival": {
+    "time": "1795732406"
+   },
+   "headsign": "Uptown and The Bronx",
+   "track": "A4"
+  },
+  {
+   "trip": {
+    "route": {
+     "id": "D",
+     "color": "EB6800"
+    },
+    "destination": {
+     "name": "Norwood-205 St"
+    }
+   },
+   "departure": {
+    "time": "1795732787"
+   },
+   "arrival": {
+    "time": "1795732787"
+   },
+   "headsign": "Uptown and The Bronx",
+   "track": "A4"
+  },
+  {
+   "trip": {
+    "route": {
+     "id": "C",
+     "color": "0062CF"
+    },
+    "destination": {
+     "name": "168 St"
+    }
+   },
+   "departure": {
+    "time": "1795733059"
+   },
+   "arrival": {
+    "time": "1795733059"
+   },
+   "headsign": "Uptown and The Bronx",
+   "track": "A2"
+  },
+  {
+   "trip": {
+    "route": {
+     "id": "D",
+     "color": "EB6800"
+    },
+    "destination": {
+     "name": "Norwood-205 St"
+    }
+   },
+   "departure": {
+    "time": "1795733280"
+   },
+   "arrival": {
+    "time": "1795733280"
+   },
+   "headsign": "Uptown and The Bronx",
+   "track": "A4"
+  }
+ ]
+}

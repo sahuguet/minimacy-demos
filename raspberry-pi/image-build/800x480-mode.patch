@@ -1,0 +1,16 @@
+diff --git a/baremetal/raspberry-pi/raspberry-pi-system.c b/baremetal/raspberry-pi/raspberry-pi-system.c
+index b0f4b4c..7409b2c 100644
+--- a/baremetal/raspberry-pi/raspberry-pi-system.c
++++ b/baremetal/raspberry-pi/raspberry-pi-system.c
+@@ -201,9 +201,10 @@ int GraphicModes[GRAPHIC_MODES_NB*3]={
+ 	1920,1080,32
+ };
+ #else
+-#define GRAPHIC_MODES_NB 5
++#define GRAPHIC_MODES_NB 6
+ int GraphicModes[GRAPHIC_MODES_NB*3]={
+ 	640,480,32,
++	800,480,32,	// 7" panels
+ 	800,600,32,
+ 	1024,768,32,
+ 	1280,720,32,

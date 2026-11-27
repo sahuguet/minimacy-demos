@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=MTA board
+Comment=NYC subway countdown board (Minimacy)
+Exec=@RUN@
+Terminal=false
+X-GNOME-Autostart-enabled=true

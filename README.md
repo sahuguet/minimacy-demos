@@ -1,0 +1,49 @@
+# Minimacy demos
+
+Demos built with [Minimacy](https://minimacy.net) ([source](https://github.com/ambermind/minimacy)), the minimalist computing system by Sylvain Huet. They need the Minimacy VM, version 2.1.6 or later.
+
+## MTA countdown board
+
+A NYC-subway countdown board for an 800×480 display. It shows real-time departures from MTA GTFS-Realtime (via [Transiter](https://demo.transiter.dev)), fetched over HTTPS by Minimacy itself.
+
+| | |
+|---|---|
+| ![live](screenshots/live-125st.png) | ![demo](screenshots/demo-mode.png) |
+| Live data, dark theme | No network: demo mode, clearly labelled |
+| ![yellow lines](screenshots/live-times-sq.png) | ![light](screenshots/light-theme.png) |
+| Text colour on bullets chosen automatically | Light theme |
+
+**Features**
+- three departures, with route bullets in the line's own colour;
+- countdowns updated every second and a scrolling ticker;
+- northbound/southbound pages;
+- dark, light and time-of-day themes;
+- LIVE / DEMO / CONNECTION LOST states.
+
+**Where things are**
+
+| Folder | What |
+|---|---|
+| [`mta-board/`](mta-board/) | The app (`mta.board.mcy`) and `transit.ui`, a small widget library for transit displays: themes, fonts and font scaling, text fitting, route bullets, status tags, scrolling ticker |
+| [`raspberry-pi/`](raspberry-pi/) | Running it on a Raspberry Pi 4: a bare-metal SD card (Minimacy only, no Linux), or Raspberry Pi OS. Includes a rebuilt Minimacy image with an 800×480 screen mode and the patch for it. |
+| [`NOTES.md`](NOTES.md) | What Minimacy's graphics and fonts can and can't do, how to design a transit UI library around that, porting notes, and size/memory measurements |
+| [`skills/minimacy/`](skills/minimacy/) | A [Claude skill](https://docs.claude.com/en/docs/claude-code/skills) with practical knowledge of Minimacy, so Claude can work with the language and its tools reliably |
+
+## Quick start (macOS)
+
+```sh
+git clone https://github.com/ambermind/minimacy
+git clone https://github.com/sahuguet/minimacy-demos
+cd minimacy/macos/cmdline && make nox && make x11 && cd ../../..   # X11 build needs XQuartz
+minimacy/bin/minimacyMacX11 -s minimacy-demos/mta-board/mta.board.mcy
+```
+
+## Status and caveats
+
+- **Raspberry Pi packaging is untested:** assembled and compile-checked, but not yet run on hardware. See `raspberry-pi/README.md` for what to watch for.
+- **Fonts:** the Helvetica font atlases in `mta-board/fonts/` are bitmaps rendered from Helvetica. Check the licence before redistributing them.
+- **Other licences:** the Raspberry Pi firmware files are covered by `raspberry-pi/sd-card/LICENCE.broadcom`. Minimacy itself is GPL-3.0: `minimacyRpi4.img` is built from the Minimacy 2.1.6 sources plus `raspberry-pi/image-build/800x480-mode.patch`.
+
+## Using the Claude skill
+
+Copy `skills/minimacy/` to `~/.claude/skills/minimacy/` (all projects) or to `.claude/skills/minimacy/` inside a project. Claude Code then loads it automatically whenever a task involves Minimacy or `.mcy` code.

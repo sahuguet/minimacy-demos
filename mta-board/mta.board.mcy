@@ -1,0 +1,459 @@
+// mta.board - NYC subway countdown board, built on transit.ui
+//
+// usage:
+//   <minimacy>/bin/minimacyMacX11 -s mta-board/mta.board.mcy [STOP_ID] [--png FILE]
+//
+//   STOP_ID     parent stop id from all_stops.json, without N/S suffix (default A15 = 125 St, A-B-C-D)
+//   --png FILE  headless mode: render one frame to FILE and exit (works with the no-GUI VM)
+//   --offline   don't use the network: demo mode (same as when there is no connection)
+//   --south     start on the southbound page
+//   --fullscreen  borderless window covering the screen (use when the screen is 800 x 480)
+//   --theme M   dark (default), light, or auto (light from 7:00 to 19:00 New York time)
+//
+// The same options can be written in mta.conf next to this file.
+//
+// keys: N / S show northbound / southbound, SPACE next page, T dark/light, A automatic theme, R refresh now, Q or ESC quit
+//
+// Data: https://demo.transiter.dev (Transiter, fed by MTA GTFS-Realtime). Fetched directly over
+// HTTPS by Minimacy - the Python proxy from the first version is no longer needed.
+// Network states, shown by the tag in the status bar:
+//   LIVE (green)              real-time data, refreshed every 30 s
+//   DEMO (orange)             no network and no recent real data: example departures from sample/
+//                             (sample/<STOP_ID><N|S>.json, else the A15 sample), times shifted to look
+//                             current and re-shifted so they never run out. The status bar and ticker
+//                             say these are not real times.
+//   CONNECTION LOST (red)     a fetch failed after live data: the last real data keeps counting down
+//                             for up to 5 minutes, then the board switches to DEMO
+// While not live, the board retries every 10 s and turns LIVE again as soon as a fetch succeeds.
+
+use core.net.http.cli;;
+use core.util.json;;
+use core.2d.font;;
+use core.2d.png;;
+use core.2d.png.maker;;
+use transit.ui;;
+
+const API="https://demo.transiter.dev/systems/us-ny-subway/stops/";;
+const DEFAULT_STOP="A15";;
+
+//---------------- layout: 800 x 480 panel (7"), 3 rows
+const NB_ROWS=3;;
+const SCREEN_W=800;;
+const SCREEN_H=480;;
+const HEADER_H=76;;
+const TICKER_H=56;;
+const STATUS_H=48;;
+const ROWS_Y=HEADER_H;;
+const ROW_H=(SCREEN_H-HEADER_H-TICKER_H-STATUS_H)/NB_ROWS;;	// 100
+const TICKER_Y=ROWS_Y+NB_ROWS*ROW_H;;				// 376
+const STATUS_Y=TICKER_Y+TICKER_H;;				// 432
+const MARGIN=16;;
+const TITLE_Y=26;;			// header: station name and clock (centre of capitals)
+const SUBTITLE_Y=58;;			// header: direction
+const DOT_D=10;;			// page dots
+const BULLET_D=64;;
+const COL_INDEX=MARGIN;;
+const COL_BULLET=MARGIN+72;;		// bullet centre
+const COL_DEST=COL_BULLET+BULLET_D/2+14;;
+const COL_MIN_RIGHT=SCREEN_W-MARGIN;;
+const MIN_COL_W=175;;			// room kept for "14 min"
+const PILL_H=24;;
+
+//---------------- colours
+// Most colours come from the current Theme (see transit.ui). Status tags keep fixed
+// colours so that LIVE / OFFLINE look the same in both themes.
+const BLACK=0x000000;;
+const WHITE=0xffffff;;
+const GREY=0x9a9a9a;;
+const AMBER=0xffb81c;;
+const GREEN=0x00a651;;
+const RED=0xee352e;;
+const ORANGE=0xff8a00;;	// DEMO tag
+const DAY_START=7;;	// "auto" theme: light from 7:00 to 19:00 New York time
+const DAY_END=19;;
+
+//---------------- timing
+const REFRESH_MS=30000;;
+const RETRY_MS=10000;;		// when not live: retry sooner so the board recovers quickly
+const STALE_S=300;;		// after 5 min without a successful fetch, last-known data turns into demo data
+const DEMO_STOP="A15";;		// sample used when there is no sample/<stop>.json
+const PAGE_MS=10000;;
+const FRAME_MS=40;;		// ticker animation, 25 fps
+const TICKER_SPEED=3;;		// pixels per frame
+
+//---------------- data model
+struct Train=[routeTr, colorTr, destTr, timeTr, trackTr];;
+// liveBd: last fetch succeeded. demoBd: example data from sample/ (never real times).
+// shiftBd: seconds added to every train time (demo data only, so that it looks current).
+struct Board=[stopIdBd, stationBd, headsignBd, trainsBd, liveBd, demoBd, shiftBd, updatedBd];;
+
+var StopId;;
+var Boards;;		// array: index 0 = northbound, 1 = southbound
+var Page=0;;
+var Pending=0;;
+var Screen;;
+var Snapshot;;		// output file in --png mode
+var Offline=false;;
+var Fullscreen=false;;
+var ThemeMode="dark";;	// "dark", "light" or "auto"
+var CurTheme;;		// theme in use
+
+var FontRow;;		// destinations and minutes (60 px, scaled from the 80-px atlas)
+var FontMid;;
+var FontSmall;;
+var Ticker;;
+
+const SUFFIXES={"N", "S"};;
+
+//---------------- time helpers (America/New_York, with US daylight saving rules)
+fun _nthSunday(y, month, n)=
+	let date(timeFromDate(y, month, 1, 12, 0, 0)) -> [_, _, _, w, _, _, _] in
+	1 + (7-w)%7 + 7*(n-1);;
+
+fun nycOffset(t)=
+	let date(t) -> [y, _, _, _, _, _, _] in
+	let timeFromDate(y, 3, _nthSunday(y, 3, 2), 7, 0, 0) -> dstStart in	// 2:00 EST = 7:00 UTC
+	let timeFromDate(y, 11, _nthSunday(y, 11, 1), 6, 0, 0) -> dstEnd in	// 2:00 EDT = 6:00 UTC
+	if t>=dstStart && t<dstEnd then -4*3600 else -5*3600;;
+
+fun clockText(t, withSeconds)=
+	let date(t+nycOffset(t)) -> [_, _, _, _, h, m, s] in
+	let if h%12==0 then 12 else h%12 -> h12 in
+	if withSeconds then strFormat("*:*:* *", h12, intPad0(2, m), intPad0(2, s), if h<12 then "AM" else "PM")
+	else strFormat("*:* *", h12, intPad0(2, m), if h<12 then "AM" else "PM");;
+
+//---------------- JSON -> Board
+fun _str(json, path)=
+	if path==nil then jsonStringGet(json)
+	else if json<>nil then _str(jsonFieldGet(json, head(path)), tail(path));;
+
+fun _stopTime(st)=
+	let _str(st, "departure"::"time"::nil) -> t in
+	let if strEmpty(t) then _str(st, "arrival"::"time"::nil) else t -> t in
+	if !strEmpty(t) then intFromStr(t);;
+
+fun parseBoard(stopId, data, live)=
+	let jsonParse(data, 0) -> [json, _] in
+	if json<>nil then
+	let jsonFieldGet(json, "stopTimes") -> stopTimes in
+	if stopTimes<>nil then
+	let fifoCreate() -> fifo in
+	let nil -> headsign in
+	(
+		for st in jsonListGet(stopTimes) do
+			let _stopTime(st) -> t in
+			if t<>nil then
+			(
+				if headsign==nil then set headsign=_str(st, "headsign"::nil);
+				fifoIn(fifo, [
+					routeTr= tuiLatin(_str(st, "trip"::"route"::"id"::nil)),
+					colorTr= tuiColorFromHex(_str(st, "trip"::"route"::"color"::nil), GREY),
+					destTr= tuiLatin(_str(st, "trip"::"destination"::"name"::nil)),
+					trackTr= _str(st, "track"::nil),
+					timeTr= t
+				])
+			);
+		let quicksort(fifoList(fifo), lambda(a, b)= a.timeTr<b.timeTr) -> trains in
+		let if live || trains==nil then 0 else time()+60-(head(trains)).timeTr -> shift in
+		[
+			stopIdBd=stopId,
+			stationBd=tuiLatin(_str(json, "name"::nil)),
+			headsignBd=tuiLatin(if headsign==nil then "" else headsign),
+			trainsBd=trains, liveBd=live, demoBd=!live, shiftBd=shift, updatedBd=time()
+		]
+	);;
+
+// keeps trains that have not left yet, at most n of them
+fun upcoming(board, n)=
+	let time()-20 -> now in
+	(
+		// demo data: when fewer than n trains are left, shift the sample again so it never runs out
+		if board.demoBd && board.trainsBd<>nil then
+			let listFilter(board.trainsBd, lambda(t)= t.timeTr+board.shiftBd>=now) -> left in
+			if listLength(left)<n then set board.shiftBd=time()+60-(head(board.trainsBd)).timeTr;
+		_upcoming(board, n, now)
+	);;
+
+fun _upcoming(board, n, now)=
+	let listFilter(board.trainsBd, lambda(t)= t.timeTr+board.shiftBd>=now) -> l in
+	let fifoCreate() -> fifo in
+	(
+		for t in l do if n>0 then (fifoIn(fifo, t); set n=n-1);
+		fifoList(fifo)
+	);;
+
+//---------------- fetching
+// demo data for a stop: its own sample if there is one, otherwise the A15 sample
+fun loadSample(stopId)=
+	let load(strFormat("sample/*.json", stopId)) -> data in
+	let if data==nil then load(strFormat("sample/**.json", DEMO_STOP, strRight(stopId, 1))) else data -> data in
+	if data<>nil then parseBoard(stopId, data, false);;
+
+fun onData(index, stopId, data)=
+	let if data<>nil then parseBoard(stopId, data, true) -> board in
+	(
+		if board<>nil then set Boards[index]=board
+		else (
+			echoLn strFormat("> * : no network", stopId);
+			let Boards[index] -> old in
+			if old==nil || old.demoBd || time()-old.updatedBd>STALE_S || nil==upcoming(old, 1) then
+				// no real data, too old to trust, or all its trains have left:
+				// show demo data (keep it if already in demo)
+				(if old==nil || !old.demoBd then set Boards[index]=loadSample(stopId); nil)
+			else (set old.liveBd=false; nil)	// connection lost: keep the last real data, flagged
+		);
+		set Pending=Pending-1;
+		if Pending==0 then dataReady()
+	);;
+
+fun refresh()=
+	set Pending=arrayLength(SUFFIXES);
+	for suffix, i of SUFFIXES do
+		let strConcat(StopId, suffix) -> stopId in
+		if Offline then (onData(i, stopId, nil); nil)
+		else
+		let httpCreate(nil, strConcat(API, stopId), "HTTP/1.0") -> h in
+		(
+			httpSetTimeout(h, 8000);
+			httpSend(h, lambda(code, data)= onData(i, stopId, data));
+			nil
+		);;
+
+//---------------- rendering
+fun currentBoard()=
+	let Boards[Page] -> b in
+	if b<>nil && b.trainsBd<>nil then b
+	else let Boards[1-Page] -> other in if other<>nil then other else b;;
+
+fun drawHeader(bmp, board)=
+	bitmapFillRectangle(bmp, 0, 0, SCREEN_W, HEADER_H, CurTheme.panelTh, nil);
+	let if board==nil then "Loading..." else board.stationBd -> station in
+	tuiText(bmp, MARGIN, TITLE_Y, ALIGN_LEFT, station, FontMid, CurTheme.textTh);
+	if board<>nil then
+	(
+		let if strEndsWith(board.stopIdBd, "N") then 1 else -1 -> dir in
+		tuiArrow(bmp, MARGIN+7, SUBTITLE_Y, 14, dir, CurTheme.accentTh);
+		tuiText(bmp, MARGIN+24, SUBTITLE_Y, ALIGN_LEFT, board.headsignBd, FontSmall, CurTheme.accentTh)
+	);
+	tuiText(bmp, SCREEN_W-MARGIN, TITLE_Y, ALIGN_RIGHT, clockText(time(), false), FontMid, CurTheme.textTh);
+	// page dots: which direction is shown
+	for i=0;i<arrayLength(SUFFIXES) do
+		let SCREEN_W-MARGIN-DOT_D-2*DOT_D*(arrayLength(SUFFIXES)-1-i) -> x in
+		let tuiDisc(DOT_D, if Boards[i]==board then CurTheme.textTh else CurTheme.inactiveTh) -> dot in
+		bitmapBlit(bmp, x, SUBTITLE_Y-DOT_D/2, dot, 0, 0, nil, nil, BLEND_ALPHA);
+	tuiHLine(bmp, 0, HEADER_H-2, SCREEN_W, 2, CurTheme.accentTh);;
+
+fun minutesText(t)=
+	let t-time() -> s in
+	if s<30 then "Due"
+	else strFormat("* min", (s+30)/60);;
+
+fun drawRow(bmp, i, board, train)=
+	let ROWS_Y+i*ROW_H -> y0 in
+	let y0+ROW_H/2 -> cy in
+	(
+		bitmapFillRectangle(bmp, 0, y0, SCREEN_W, ROW_H, CurTheme.bgTh, nil);
+		if train<>nil then
+		let train.timeTr+board.shiftBd -> t in
+		let minutesText(t) -> minutes in
+		(
+			tuiText(bmp, COL_INDEX, cy, ALIGN_LEFT, strFormat("*.", i+1), FontMid, CurTheme.mutedTh);
+			tuiBullet(bmp, COL_BULLET, cy, BULLET_D, train.routeTr, train.colorTr, FontMid);
+			let COL_MIN_RIGHT-MIN_COL_W-COL_DEST -> maxW in
+			tuiText(bmp, COL_DEST, cy, ALIGN_LEFT, tuiFit(FontRow, train.destTr, maxW), FontRow, CurTheme.textTh);
+			tuiText(bmp, COL_MIN_RIGHT, cy, ALIGN_RIGHT, minutes, FontRow, if minutes=="Due" then CurTheme.accentTh else CurTheme.textTh)
+		);
+		tuiHLine(bmp, MARGIN, y0+ROW_H-1, SCREEN_W-2*MARGIN, 1, CurTheme.separatorTh)
+	);;
+
+fun drawRows(bmp, board)=
+	let if board==nil then nil else upcoming(board, NB_ROWS) -> trains in
+	(
+		for i=0;i<NB_ROWS do drawRow(bmp, i, board, listGet(trains, i));
+		if board<>nil && trains==nil then
+			tuiText(bmp, SCREEN_W/2, ROWS_Y+NB_ROWS*ROW_H/2, ALIGN_CENTER, "No trains scheduled", FontMid, CurTheme.mutedTh)
+	);;
+
+fun drawStatus(bmp, board)=
+	bitmapFillRectangle(bmp, 0, STATUS_Y, SCREEN_W, SCREEN_H-STATUS_Y, CurTheme.panelTh, nil);
+	let STATUS_Y+(SCREEN_H-STATUS_Y)/2 -> cy in
+	let
+		if board==nil then ["CONNECTING", GREY, BLACK, "Checking network connection..."]
+		else if board.liveBd then ["LIVE", GREEN, WHITE, strFormat("Updated *", clockText(board.updatedBd, true))]
+		else if board.demoBd then ["DEMO", ORANGE, BLACK, "No network connection - showing example departures, not real times"]
+		else ["CONNECTION LOST", RED, WHITE, strFormat("Showing data from * - retrying", clockText(board.updatedBd, true))]
+	-> [label, bg, fg, message] in
+	let tuiPill(bmp, MARGIN, cy, PILL_H, label, FontSmall, bg, fg) -> w in
+	let MARGIN+w+12 -> xMsg in
+	let SCREEN_W-MARGIN-xMsg -> room in
+	let tuiFit(FontSmall, message, room) -> message in
+	let tuiTextWidth(FontSmall, message) -> wMsg in
+	(
+		tuiText(bmp, xMsg, cy, ALIGN_LEFT, message, FontSmall, if board<>nil && board.demoBd then CurTheme.textTh else CurTheme.mutedTh);
+		// theme and data source on the right, longest version that still fits
+		let strFormat("* theme*", CurTheme.nameTh, if ThemeMode=="auto" then " (auto)" else "") -> theme in
+		let listFind(
+			strFormat("*  \$b7  Data: MTA GTFS-Realtime via Transiter", theme)::"Data: MTA via Transiter"::theme::nil,
+			lambda(t)= wMsg+24+tuiTextWidth(FontSmall, t)<=room) -> right in
+		if right<>nil && (board==nil || !board.demoBd) then
+			tuiText(bmp, SCREEN_W-MARGIN, cy, ALIGN_RIGHT, right, FontSmall, CurTheme.mutedTh);
+		nil
+	);;
+
+fun tickerText(board)=
+	if board==nil then "Fetching real-time arrivals..."
+	else
+	let nil -> lines in
+	(
+		for b of Boards do if b<>nil then for t in b.trainsBd do
+			if !listContains(lines, t.routeTr) then set lines=t.routeTr::lines;
+		strFormat("*Welcome to * station   \$b7   Lines serving this station: *   \$b7   Press N / S to switch direction, T to switch theme, A for automatic theme, R to refresh   \$b7   Please stand clear of the closing doors.      ",
+			if board.demoBd then "DEMO MODE - no network connection. The departures shown are examples, not real train times.   \$b7   " else "",
+			board.stationBd, strJoin(" ", quicksort(lines, lambda(a, b)= strCmp(a, b)<0)))
+	);;
+
+//---------------- themes
+fun nycHour(t)= let date(t+nycOffset(t)) -> [_, _, _, _, h, _, _] in h;;
+
+fun themeFor(mode)=
+	if mode=="light" then tuiThemeLight()
+	else if mode=="auto" then (
+		let nycHour(time()) -> h in
+		if h>=DAY_START && h<DAY_END then tuiThemeLight() else tuiThemeDark()
+	)
+	else tuiThemeDark();;
+
+// in "auto" mode this is called every second, so the board switches at 7:00 and 19:00
+fun applyTheme()=
+	let themeFor(ThemeMode) -> th in
+	if CurTheme==nil || th.nameTh<>CurTheme.nameTh then (
+		set CurTheme=th;
+		marqueeSetColors(Ticker, CurTheme.tickerFgTh, CurTheme.tickerBgTh);
+		nil
+	);;
+
+fun render()=
+	applyTheme();
+	let currentBoard() -> board in
+	(
+		drawHeader(Screen, board);
+		drawRows(Screen, board);
+		drawStatus(Screen, board);
+		marqueeSetText(Ticker, tickerText(board));
+		marqueeDraw(Screen, Ticker);
+		if Snapshot==nil then uiUpdate();
+		nil
+	);;
+
+//---------------- main loops
+fun dataReady()=
+	if Snapshot<>nil then (
+		marqueeSetText(Ticker, tickerText(currentBoard()));
+		marqueeSkip(Ticker, SCREEN_W-MARGIN);
+		render();
+		save(pngFromBitmap(Screen, false), Snapshot);
+		echoLn strFormat("> saved *", Snapshot);
+		exit();
+		nil
+	)
+	else render();;
+
+fun clockLoop()=	// redraw everything once per second (clock, countdowns)
+	render();
+	onTimeout(1000, #clockLoop);;
+
+fun tickerLoop()=	// animate the ticker only, and refresh just that part of the window
+	let marqueeDraw(Screen, Ticker) -> [x, y, w, h] in
+	uiUpdateRegion(x, y, w, h);
+	onTimeout(FRAME_MS, #tickerLoop);
+	nil;;
+
+fun pageLoop()=
+	set Page=(Page+1)%arrayLength(SUFFIXES);
+	render();
+	onTimeout(PAGE_MS, #pageLoop);;
+
+fun allLive()=
+	let true -> ok in (
+		for b of Boards do if b==nil || !b.liveBd then set ok=false;
+		ok
+	);;
+
+fun refreshLoop()=
+	let if allLive() then REFRESH_MS else RETRY_MS -> delay in (
+		refresh();
+		onTimeout(delay, #refreshLoop)
+	);;
+
+fun setThemeMode(mode)=
+	set ThemeMode=mode;
+	echoLn strFormat("> theme mode: *", ThemeMode);
+	render();;
+
+fun showPage(p)= set Page=p%arrayLength(SUFFIXES); render(); nil;;
+
+fun onKey(code)=
+	if code=='n' || code=='N' then showPage(0)
+	else if code=='s' || code=='S' then showPage(1)
+	else if code==32 then showPage(Page+1)
+	// T always flips what is on screen (leaving auto mode); A turns auto mode on.
+	// (An earlier dark > light > auto cycle looked broken: auto often resolves to the theme
+	// already shown, so one press in three changed nothing.)
+	else if code=='t' || code=='T' then setThemeMode(if CurTheme.nameTh=="dark" then "light" else "dark")
+	else if code=='a' || code=='A' then setThemeMode("auto")
+	else if code=='r' || code=='R' then (refresh(); nil)
+	else if code=='q' || code=='Q' || code==27 then (exit(); nil);;
+
+// options can also come from mta.conf (same syntax as the command line, '#' starts a comment).
+// This is how the board is configured on a bare-metal Raspberry Pi, which has no command line.
+fun confArgs()=
+	let load("mta.conf") -> conf in
+	if conf<>nil then
+	let fifoCreate() -> fifo in
+	(
+		for line in strLines(conf) do
+			let strCharPos(line, '#', 0) -> i in
+			let if i==nil then line else strLeft(line, i) -> line in
+			for word in strSplit(" ", strReplace(line, "\t", " ")) do
+				if !strEmpty(word) then fifoIn(fifo, word);
+		fifoList(fifo)
+	);;
+
+fun parseArgs(l)=
+	if l<>nil then
+	if strEmpty(head(l)) then parseArgs(tail(l))
+	else if head(l)=="--png" then (set Snapshot=head(tail(l)); parseArgs(tail(tail(l))))
+	else if head(l)=="--fullscreen" then (set Fullscreen=true; parseArgs(tail(l)))
+	else if head(l)=="--offline" then (set Offline=true; parseArgs(tail(l)))
+	else if head(l)=="--theme" then (set ThemeMode=strLowercase(head(tail(l))); parseArgs(tail(tail(l))))
+	else if head(l)=="--south" then (set Page=1; parseArgs(tail(l)))
+	else (set StopId=strUppercase(head(l)); parseArgs(tail(l)));;
+
+fun main()=
+	set StopId=DEFAULT_STOP;
+	parseArgs(listConcat(confArgs(), args()));	// command line wins over mta.conf
+	set Boards=arrayCreate(arrayLength(SUFFIXES), nil);
+	set FontRow=tuiFontTabular(tuiFontScale(tuiFontLoad("fonts/Helvetica_80_256.png"), 3, 4));
+	set FontMid=tuiFontTabular(tuiFontLoad("fonts/Helvetica_40_256.png"));
+	set FontSmall=tuiFontLoad("fonts/Helvetica_20_256.png");
+	set Ticker=marqueeCreate(0, TICKER_Y, SCREEN_W, TICKER_H, FontMid, AMBER, BLACK, TICKER_SPEED);
+	applyTheme();
+	echoLn strFormat("> MTA board for stop *", StopId);
+	if Snapshot<>nil then (
+		set Screen=bitmapCreate(SCREEN_W, SCREEN_H, CurTheme.bgTh);
+		refresh();
+		nil
+	)
+	else (
+		uiStart(0, 0, SCREEN_W, SCREEN_H, if Fullscreen then UI_FULLSCREEN else UI_NORMAL, strFormat("MTA countdown - *", StopId));
+		uiOnClose(lambda()= exit());
+		uiOnKeyDown(#onKey);
+		set Screen=uiBuffer();
+		bitmapErase(Screen, CurTheme.bgTh);
+		render();
+		refreshLoop();
+		clockLoop();
+		tickerLoop();
+		onTimeout(PAGE_MS, #pageLoop);
+		nil
+	);;

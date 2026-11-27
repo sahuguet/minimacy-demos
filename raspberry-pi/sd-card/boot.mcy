@@ -1,0 +1,54 @@
+// boot.mcy - started automatically by the bare-metal Minimacy image (minimacyRpi4.img)
+//
+// The image's own boot sequence (rom/baremetal/baremetal.rpi4.boot.mcy) initialises USB,
+// Ethernet and the SD card, mounts the card, then runs start("boot"): files on the card take
+// priority over the built-in ones, so this file replaces the default console.
+//
+// Bare metal has no OS services, so before starting the board we:
+//   1. bring up Ethernet and get an address by DHCP (no Wi-Fi driver: use a cable)
+//   2. set the clock by NTP - the Pi has no real-time clock, time() starts at 0 on power-up,
+//      and the countdowns need the real time
+// If either step fails, the board still starts: it shows the bundled sample data (OFFLINE).
+
+use core.net.ipOverEth;;
+use core.net.ntp;;
+
+const ETH="eth0";;
+const NTP_WAIT_MS=8000;;
+
+var Started=false;;
+
+fun startBoard()=
+	if !Started then (
+		set Started=true;
+		echoLn strFormat("> clock: *", fullDate(time()));
+		echoLn "> starting mta.board";
+		start("mta.board");
+		nil
+	);;
+
+fun network()=
+	let listFind(netList(), lambda(n)= n.nameI==ETH) -> net in
+	if net==nil then (
+		echoLn "> no Ethernet interface found";
+		startBoard()
+	)
+	else (
+		echoLn "> DHCP...";
+		let netDhcp(net) -> ok in
+		echoLn strFormat("> DHCP result: *, ip: *", ok, strFromIp(net.ipI));
+		echoLn "> NTP...";
+		ntpRequest(lambda(t)= (
+			if t<>nil then echoLn strFormat("> NTP: *", fullDate(t))
+			else echoLn "> NTP: no answer";
+			startBoard()
+		));
+		onTimeout(NTP_WAIT_MS, #startBoard);	// don't wait forever for NTP
+		nil
+	);;
+
+fun main()=
+	echoLn "> MTA board - bare-metal boot";
+	netUp(ETH);
+	onTimeout(500, #network);	// netUp activates the interface asynchronously
+	nil;;

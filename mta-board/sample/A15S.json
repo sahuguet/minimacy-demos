@@ -1,0 +1,234 @@
+{
+ "id": "A15S",
+ "name": "125 St",
+ "stopTimes": [
+  {
+   "trip": {
+    "route": {
+     "id": "D",
+     "color": "EB6800"
+    },
+    "destination": {
+     "name": "Coney Island-Stillwell Av"
+    }
+   },
+   "departure": {
+    "time": "1795730977"
+   },
+   "arrival": {
+    "time": "1795730977"
+   },
+   "headsign": "Downtown and Brooklyn",
+   "track": "A3"
+  },
+  {
+   "trip": {
+    "route": {
+     "id": "C",
+     "color": "0062CF"
+    },
+    "destination": {
+     "name": "Euclid Av"
+    }
+   },
+   "departure": {
+    "time": "1795731169"
+   },
+   "arrival": {
+    "time": "1795731169"
+   },
+   "headsign": "Downtown and Brooklyn",
+   "track": "A1"
+  },
+  {
+   "trip": {
+    "route": {
+     "id": "A",
+     "color": "0062CF"
+    },
+    "destination": {
+     "name": "Ozone Park-Lefferts Blvd"
+    }
+   },
+   "departure": {
+    "time": "1795731469"
+   },
+   "arrival": {
+    "time": "1795731469"
+   },
+   "headsign": "Downtown and Brooklyn",
+   "track": "A3"
+  },
+  {
+   "trip": {
+    "route": {
+     "id": "D",
+     "color": "EB6800"
+    },
+    "destination": {
+     "name": "Coney Island-Stillwell Av"
+    }
+   },
+   "departure": {
+    "time": "1795731517"
+   },
+   "arrival": {
+    "time": "1795731517"
+   },
+   "headsign": "Downtown and Brooklyn",
+   "track": "A3"
+  },
+  {
+   "trip": {
+    "route": {
+     "id": "A",
+     "color": "0062CF"
+    },
+    "destination": {
+     "name": "Far Rockaway-Mott Av"
+    }
+   },
+   "departure": {
+    "time": "1795731900"
+   },
+   "arrival": {
+    "time": "1795731900"
+   },
+   "headsign": "Downtown and Brooklyn",
+   "track": "A3"
+  },
+  {
+   "trip": {
+    "route": {
+     "id": "C",
+     "color": "0062CF"
+    },
+    "destination": {
+     "name": "Euclid Av"
+    }
+   },
+   "departure": {
+    "time": "1795731900"
+   },
+   "arrival": {
+    "time": "1795731900"
+   },
+   "headsign": "Downtown and Brooklyn",
+   "track": "A1"
+  },
+  {
+   "trip": {
+    "route": {
+     "id": "D",
+     "color": "EB6800"
+    },
+    "destination": {
+     "name": "Coney Island-Stillwell Av"
+    }
+   },
+   "departure": {
+    "time": "1795732260"
+   },
+   "arrival": {
+    "time": "1795732260"
+   },
+   "headsign": "Downtown and Brooklyn",
+   "track": "A3"
+  },
+  {
+   "trip": {
+    "route": {
+     "id": "A",
+     "color": "0062CF"
+    },
+    "destination": {
+     "name": "Ozone Park-Lefferts Blvd"
+    }
+   },
+   "departure": {
+    "time": "1795732500"
+   },
+   "arrival": {
+    "time": "1795732500"
+   },
+   "headsign": "Downtown and Brooklyn",
+   "track": "A3"
+  },
+  {
+   "trip": {
+    "route": {
+     "id": "C",
+     "color": "0062CF"
+    },
+    "destination": {
+     "name": "Euclid Av"
+    }
+   },
+   "departure": {
+    "time": "1795732620"
+   },
+   "arrival": {
+    "time": "1795732620"
+   },
+   "headsign": "Downtown and Brooklyn",
+   "track": "A1"
+  },
+  {
+   "trip": {
+    "route": {
+     "id": "D",
+     "color": "EB6800"
+    },
+    "destination": {
+     "name": "Coney Island-Stillwell Av"
+    }
+   },
+   "departure": {
+    "time": "1795732980"
+   },
+   "arrival": {
+    "time": "1795732980"
+   },
+   "headsign": "Downtown and Brooklyn",
+   "track": "A3"
+  },
+  {
+   "trip": {
+    "route": {
+     "id": "A",
+     "color": "0062CF"
+    },
+    "destination": {
+     "name": "Far Rockaway-Mott Av"
+    }
+   },
+   "departure": {
+    "time": "1795733100"
+   },
+   "arrival": {
+    "time": "1795733100"
+   },
+   "headsign": "Downtown and Brooklyn",
+   "track": "A3"
+  },
+  {
+   "trip": {
+    "route": {
+     "id": "C",
+     "color": "0062CF"
+    },
+    "destination": {
+     "name": "Euclid Av"
+    }
+   },
+   "departure": {
+    "time": "1795733340"
+   },
+   "arrival": {
+    "time": "1795733340"
+   },
+   "headsign": "Downtown and Brooklyn",
+   "track": "A1"
+  }
+ ]
+}

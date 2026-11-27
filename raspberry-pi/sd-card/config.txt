@@ -1,0 +1,27 @@
+#
+# Minimacy config file for Raspberry Pi 4
+# + settings for an 800x480 HDMI panel (MTA board)
+#
+
+arm_64bit=1
+kernel_address=0x80000
+
+# Enable this for JTAG / SWD debugging
+#enable_jtag_gpio=1
+
+[pi4]
+kernel=minimacyRpi4.img
+max_framebuffers=2
+
+[all]
+# --- 800x480 HDMI panel ---
+# Send HDMI even if the panel is slow to announce itself at power-on
+hdmi_force_hotplug=1
+# Custom mode: 800x480 at 60 Hz (group 2 = DMT, mode 87 = the hdmi_cvt line below)
+hdmi_group=2
+hdmi_mode=87
+hdmi_cvt=800 480 60 6 0 0 0
+# DVI timing, as most 7" HDMI panels expect (no audio over HDMI)
+hdmi_drive=1
+# No black border around the picture
+disable_overscan=1

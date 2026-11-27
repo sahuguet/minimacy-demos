@@ -1,0 +1,266 @@
+// transit.ui - a small widget library for public-transport information displays
+//
+// Everything draws into a plain Bitmap, so the same code can target a desktop window,
+// a PNG snapshot, or a hardware panel (through bitmapExport565Bytes, etc.).
+//
+// Visibility: names starting with '_' are private to this package, everything else is public.
+// (We don't use 'export': once a package uses it, struct fields become hidden, so callers
+// could not read theme.textTh.)
+//
+// Text is handled as Latin-1 (one byte per char), which is what the 256-glyph bitmap
+// fonts produced by core.2d.font.maker contain. Convert UTF-8 input with tuiLatin().
+
+use core.2d.font;;
+use core.2d.png;;
+
+//---------------- colours
+
+// "EB6800" -> 0xEB6800 ; returns dflt when hex is missing or invalid
+fun tuiColorFromHex(hex, dflt)=
+	if strEmpty(hex) then dflt
+	else let intFromHex(hex) -> c in if c==nil then dflt else c;;
+
+// perceived brightness, 0..255
+fun tuiLuma(c)= (299*((c>>16)&255) + 587*((c>>8)&255) + 114*(c&255))/1000;;
+
+// black text on light backgrounds (e.g. N/Q/R/W yellow), white otherwise
+fun tuiTextColorOn(bg)= if tuiLuma(bg)>=180 then 0x000000 else 0xffffff;;
+
+//---------------- themes
+
+// A theme names colours by role rather than by value, so a layout can switch between dark
+// (best at night and on LED/LCD signs) and light (best in daylight or on e-paper) without changes.
+// fields: name, main background, header/status bars, primary text, secondary text (indexes,
+// timestamps), rules between rows, highlights ("Due", direction, header rule), inactive
+// indicators (page dots), ticker background and text
+struct Theme=[nameTh, bgTh, panelTh, textTh, mutedTh, separatorTh, accentTh, inactiveTh, tickerBgTh, tickerFgTh];;
+
+fun tuiThemeDark()= [
+	nameTh="dark", bgTh=0x000000, panelTh=0x161616, textTh=0xffffff, mutedTh=0x9a9a9a,
+	separatorTh=0x333333, accentTh=0xffb81c, inactiveTh=0x555555,
+	tickerBgTh=0x0d0d0d, tickerFgTh=0xffb81c
+];;
+
+// the amber accent is darkened so that it stays readable on white
+fun tuiThemeLight()= [
+	nameTh="light", bgTh=0xffffff, panelTh=0xeeeeee, textTh=0x111111, mutedTh=0x6b6b6b,
+	separatorTh=0xd4d4d4, accentTh=0xb05a00, inactiveTh=0xc4c4c4,
+	tickerBgTh=0xfff1d0, tickerFgTh=0x7a3e00
+];;
+
+//---------------- fonts
+
+// A TFont wraps a core.2d.font Font with the vertical position of capital letters,
+// measured from the glyph pixels. This lets us centre text optically (on cap height)
+// rather than on the full line box, which includes room for accents and descenders.
+struct TFont=[fontTF, capTopTF, capBottomTF];;
+
+fun _glyphRows(font, c)=
+	let font.charsF[c] -> g in
+	if g<>nil then
+	let font.bmpF -> bmp in
+	let nil -> top in
+	let nil -> bottom in
+	(
+		for j=0;j<g[BBH] do
+			for i=0;i<g[BBW] do
+				if ((bitmapGet(bmp, g[BBX]+i, g[BBY]+j)>>24)&255) > 128 then (
+					if top==nil then set top=j;
+					set bottom=j
+				);
+		[top, bottom]
+	);;
+
+fun tuiFontLoad(path)=
+	let bitmapFromPng(load(path)) -> bmp in
+	if bmp<>nil then
+	let fontFromBitmap(bmp) -> font in
+	let _glyphRows(font, 'H') -> [top, bottom] in
+	[fontTF=font, capTopTF=top, capBottomTF=bottom];;
+
+fun tuiFontH(tf)= fontH(tf.fontTF);;
+fun tuiCapH(tf)= tf.capBottomTF - tf.capTopTF + 1;;
+
+// A smaller font made from a larger atlas, scaled by num/den (e.g. 3/4 turns an 80-px font into
+// a 60-px one). The atlas is downsampled smoothly and glyph boxes and metrics are rescaled, so
+// any size can be derived from one large atlas instead of shipping one atlas per size.
+fun _scaleDown(v, num, den)= (v*num)/den;;
+fun _scaleUp(v, num, den)= (v*num+den-1)/den;;
+fun _scaleRound(v, num, den)= (v*num+den/2)/den;;
+
+fun tuiFontScale(tf, num, den)=
+	let tf.fontTF -> f in
+	let f.bmpF -> bmp in
+	let bitmapCreate(_scaleUp(bitmapW(bmp), num, den), _scaleUp(bitmapH(bmp), num, den), 0) -> small in
+	let arrayCreate(arrayLength(f.charsF), nil) -> chars in
+	(
+		bitmapResize(small, bmp, true);
+		for g, c of f.charsF do
+			if g<>nil then
+			let _scaleDown(g[BBX], num, den) -> x0 in
+			let _scaleDown(g[BBY], num, den) -> y0 in
+			set chars[c]={
+				x0, y0,
+				_scaleUp(g[BBX]+g[BBW], num, den)-x0,
+				_scaleUp(g[BBY]+g[BBH], num, den)-y0,
+				_scaleRound(g[DX], num, den),
+				_scaleRound(g[W], num, den)
+			};
+		let [hF=_scaleRound(f.hF, num, den), baseLineF=_scaleRound(f.baseLineF, num, den), bmpF=small, charsF=chars] -> font in
+		let _glyphRows(font, 'H') -> [top, bottom] in
+		[fontTF=font, capTopTF=top, capBottomTF=bottom]
+	);;
+
+// Give digits 0-9 the same advance width, so that countdowns ("9 min" -> "10 min")
+// and clocks don't jitter horizontally. Each digit is centred in its slot.
+fun tuiFontTabular(tf)=
+	let tf.fontTF.charsF -> chars in
+	let 0 -> wMax in
+	(
+		for c='0';c<='9' do let chars[c] -> g in set wMax=max(wMax, g[W]);
+		for c='0';c<='9' do let chars[c] -> g in (
+			set g[DX]= g[DX] - (wMax-g[W])/2;
+			set g[W]= wMax
+		);
+		tf
+	);;
+
+//---------------- text
+
+// UTF-8 -> Latin-1 (chars outside Latin-1 are replaced by the VM)
+fun tuiLatin(str)= if str==nil then "" else if isU8(str) then latinFromU8(str) else str;;
+
+// width in pixels; unlike fontStringWidth, missing glyphs count as 0 instead of breaking the sum
+fun tuiTextWidth(tf, str)=
+	let tf.fontTF.charsF -> chars in
+	let 0 -> w in
+	(
+		for i=0;i<strLength(str) do
+			let chars[strGet(str, i)] -> g in
+			if g<>nil then set w=w+g[W];
+		w
+	);;
+
+fun _fit(tf, str, maxW, n)=
+	if n<=0 then "..."
+	else let strTrim(strLeft(str, n)) -> s in
+	if tuiTextWidth(tf, s)<=maxW then strConcat(s, "...")
+	else _fit(tf, str, maxW, n-1);;
+
+// returns str if it fits in maxW pixels, otherwise the longest prefix followed by "..."
+fun tuiFit(tf, str, maxW)=
+	if tuiTextWidth(tf, str)<=maxW then str
+	else _fit(tf, str, maxW-tuiTextWidth(tf, "..."), strLength(str)-1);;
+
+// draws str with its capital letters vertically centred on yCenter.
+// align is ALIGN_LEFT, ALIGN_CENTER or ALIGN_RIGHT (from core.2d.font)
+fun tuiText(bmp, x, yCenter, align, str, tf, color)=
+	let (tf.capTopTF + tf.capBottomTF)/2 -> mid in
+	bitmapText(bmp, x, yCenter-mid, align, str, tf.fontTF, color, nil);;
+
+//---------------- shapes
+
+var _DiscCache=hashmapCreate(6);;
+
+// anti-aliased disc: drawn 4x larger, then downsampled (bitmapResize has a fast 4:1 path)
+fun tuiDisc(diameter, color)=
+	let strFormat("*/*", diameter, color) -> key in
+	let hashmapGet(_DiscCache, key) -> cached in
+	if cached<>nil then cached
+	else
+	let 4*diameter -> big in
+	let bitmapCreate(big, big, color&0xffffff) -> hi in	// same hue, alpha 0: no dark fringe
+	let bitmapCreate(diameter, diameter, 0) -> disc in
+	(
+		bitmapFillCircle(hi, 0, 0, big, big, 0xff000000|color, nil);
+		bitmapResize(disc, hi, true);
+		hashmapSet(_DiscCache, key, disc);
+		disc
+	);;
+
+// route "bullet": a coloured disc centred on (cx, cy) with the route name in a contrasting colour
+fun tuiBullet(bmp, cx, cy, diameter, label, color, tf)=
+	let tuiDisc(diameter, color) -> disc in
+	(
+		bitmapBlit(bmp, cx-diameter/2, cy-diameter/2, disc, 0, 0, nil, nil, BLEND_ALPHA);
+		tuiText(bmp, cx, cy, ALIGN_CENTER, label, tf, tuiTextColorOn(color));
+		bmp
+	);;
+
+// rounded "pill" label, e.g. a LIVE / OFFLINE status tag. Returns its width.
+fun tuiPill(bmp, x, cy, h, label, tf, bg, fg)=
+	let tuiTextWidth(tf, label) + h -> w in
+	let bitmapCreate(w, h, 0xff000000|bg) -> p in
+	(
+		bitmapCorners(p, h/2, 0);
+		bitmapBlit(bmp, x, cy-h/2, p, 0, 0, nil, nil, BLEND_ALPHA);
+		tuiText(bmp, x+w/2, cy, ALIGN_CENTER, label, tf, fg);
+		w
+	);;
+
+fun tuiHLine(bmp, x, y, w, thickness, color)= bitmapFillRectangle(bmp, x, y, w, thickness, color, nil);;
+
+// filled triangle pointing up (dir>0) or down (dir<0), centred on (cx, cy)
+fun tuiArrow(bmp, cx, cy, size, dir, color)=
+	let size/2 -> s in
+	for k=0;k<=2*s do	// k: distance from the tip, in rows
+		let if dir>0 then cy-s+k else cy+s-k -> y in
+		bitmapFillRectangle(bmp, cx-k/2, y, 2*(k/2)+1, 1, color, nil);
+	bmp;;
+
+//---------------- marquee (scrolling ticker)
+
+// The text is rendered once into a long strip, after a blank gap the width of the
+// window (so it enters from the right). Each frame blits a moving window of the strip (wrapping around), so the cost
+// per frame is a single blit, whatever the length of the text.
+struct Marquee=[xM, yM, wM, hM, tfM, fgM, bgM, stripM, textM, offsetM, speedM];;
+
+fun marqueeCreate(x, y, w, h, tf, fg, bg, speed)=
+	[xM=x, yM=y, wM=w, hM=h, tfM=tf, fgM=fg, bgM=bg, offsetM=0, speedM=speed];;
+
+fun marqueeSetText(m, text)=
+	if text<>m.textM then
+	let tuiTextWidth(m.tfM, text) + m.wM -> sw in
+	let bitmapCreate(sw, m.hM, m.bgM) -> strip in
+	(
+		tuiText(strip, m.wM, m.hM/2, ALIGN_LEFT, text, m.tfM, m.fgM);
+		set m.stripM=strip;
+		set m.textM=text;
+		set m.offsetM=0
+	);
+	m;;
+
+// changes colours; the strip is re-rendered on the next marqueeSetText, keeping the scroll position
+fun marqueeSetColors(m, fg, bg)=
+	if fg<>m.fgM || bg<>m.bgM then
+	(
+		set m.fgM=fg;
+		set m.bgM=bg;
+		let m.offsetM -> off in
+		let m.textM -> text in
+		if text<>nil then (
+			set m.textM=nil;
+			marqueeSetText(m, text);
+			set m.offsetM=off
+		)
+	);
+	m;;
+
+// draws the current window into bmp and advances; returns the rectangle to refresh
+fun marqueeDraw(bmp, m)=
+	let m.stripM -> strip in
+	if strip<>nil then
+	let bitmapW(strip) -> sw in
+	let m.offsetM -> off in
+	let min(m.wM, sw-off) -> w1 in
+	(
+		bitmapBlit(bmp, m.xM, m.yM, strip, off, 0, w1, m.hM, nil);
+		if w1<m.wM then bitmapBlit(bmp, m.xM+w1, m.yM, strip, 0, 0, m.wM-w1, m.hM, nil);
+		set m.offsetM=(off+m.speedM)%sw;
+		[m.xM, m.yM, m.wM, m.hM]
+	);;
+
+// jumps the ticker forward by px pixels (e.g. so a still snapshot shows some text)
+fun marqueeSkip(m, px)=
+	if m.stripM<>nil then set m.offsetM=(m.offsetM+px)%bitmapW(m.stripM);
+	m;;
