@@ -310,7 +310,7 @@ fun selection(now)=
 		);
 		let listFilter(visible, lambda(f)= effective(f)<=now+WINDOW_S) -> within in
 		if listLength(within)>=CARDS then [take(within, CARDS*MAX_PAGES), true]
-		else [take(visible, CARDS), false]
+		else [take(visible, CARDS*MAX_PAGES), false]	// few flights soon (e.g. at night): page through the next ones
 	);;
 
 //---------------- drawing

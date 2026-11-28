@@ -11,7 +11,7 @@ Each card shows:
 - a **"departs in" dial**: minutes left, with the ring filling over the last 90 minutes;
 - advice in the footer: **GO TO GATE** (green, 30 minutes or less), **RELAX** (blue), **DEPARTED** (grey), **CANCELLED** (red).
 
-The board shows the flights scheduled within the next 90 minutes, eight per page, rotating every 8 seconds (up to 3 pages). When fewer than eight flights fall within 90 minutes (at night), it shows the next eight departures instead and says so. Codeshare duplicates are dropped. Departed flights stay for 5 minutes; flights past due but not yet departed show "NOW" for 10 minutes.
+The board shows the flights scheduled within the next 90 minutes, eight per page, rotating every 8 seconds (up to 3 pages). When fewer than eight flights fall within 90 minutes (at night), it pages through the next departures instead (up to 24) and says so. Codeshare duplicates are dropped. Departed flights stay for 5 minutes; flights past due but not yet departed show "NOW" for 10 minutes.
 
 ## Run
 
