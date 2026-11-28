@@ -1,0 +1,543 @@
+// airport.board - "Next flights" airport departures board, built on transit.ui
+//
+// Inspired by the Minimacy airport-display example (https://github.com/ambermind/airport-display)
+// for the data source, and by LaGuardia Terminal B's card-style "Next flights" screens for the
+// look: one card per flight, with a "departs in" dial and GO TO GATE / RELAX advice.
+//
+// usage:
+//   <minimacy>/bin/minimacyMacX11 -s airport-board/airport.board.mcy [AIRPORT] [options]
+//
+//   AIRPORT       IATA code on avionio.com (default LGA)
+//   --tz Z        airport time zone: newyork (default, US Eastern with daylight saving) or a
+//                 fixed offset in hours, e.g. -8 or 1. Avionio gives local wall-clock times.
+//   --png FILE    headless mode: render one frame to FILE and exit (works with the no-GUI VM)
+//   --page N      with --png: render page N (0-based)
+//   --offline     don't use the network: demo mode with the bundled sample
+//   --fullscreen  borderless window covering the screen (use when the screen is 800 x 480)
+//
+// The same options can be written in airport.conf next to this file.
+// keys: SPACE next page, R refresh now, Q or ESC quit
+//
+// Data: https://www.avionio.com/widget/en/<airport>/departures (HTML, 3 pages per refresh),
+// parsed with core.util.xml like the original example. Codeshare duplicates are dropped.
+// Network states, shown by the tag in the status bar:
+//   LIVE (green)              real data, refreshed every 60 s
+//   DEMO (orange)             no network and no recent real data: example flights from sample/
+//                             (LGA, early morning; three statuses edited to show every card style),
+//                             times shifted to look current and re-shifted so they never run out
+//   CONNECTION LOST (red)     a fetch failed after live data: last real data for up to 5 minutes,
+//                             then DEMO. While not live, the board retries every 15 s.
+
+use core.net.http.cli;;
+use core.util.xml;;
+use core.2d.font;;
+use core.2d.png;;
+use core.2d.png.maker;;
+use transit.ui;;
+
+const AVIONIO="https://www.avionio.com/widget/en/";;
+const DEFAULT_AIRPORT="LGA";;
+const NB_PAGES_FETCH=3;;
+
+//---------------- layout: 800 x 480 panel (7")
+const SCREEN_W=800;;
+const SCREEN_H=480;;
+const HEADER_H=52;;		// yellow "Departures" bar
+const SUB_H=40;;			// "NEXT FLIGHTS" line
+const STATUS_H=28;;
+const GRID_Y=HEADER_H+SUB_H+6;;
+const COLS=4;;
+const ROWS=2;;
+const CARDS=COLS*ROWS;;
+const CARD_W=186;;
+const CARD_H=170;;
+const GAP_X=10;;
+const GAP_Y=8;;
+const GRID_X=(SCREEN_W-COLS*CARD_W-(COLS-1)*GAP_X)/2;;
+const STATUS_Y=SCREEN_H-STATUS_H;;
+const MARGIN=16;;
+
+//---------------- colours
+const YELLOW=0xf4d92b;;
+const INK=0x1b2340;;			// dark navy text
+const BG=0x1e2559;;			// screen background (navy)
+const BG_DARK=0x161b45;;		// status bar
+const SUBTITLE=0x9fb4ff;;
+const WHITE=0xffffff;;
+const CARD_GREEN=0x3fa34d;;
+const CARD_BLUE=0x1f55c6;;
+const CARD_GREY=0x6b7280;;
+const CARD_RED=0xc0392b;;
+const PANEL=0xffffff;;
+const BAND=0xe4e8f0;;
+const BADGE=0xf2c230;;
+const MUTED=0x6b7280;;
+const AMBER=0xd98200;;
+const TRACK=0xd5dae3;;
+const GREEN=0x00a651;;
+const RED=0xee352e;;
+const ORANGE=0xff8a00;;
+const GREY=0x9a9a9a;;
+const BLACK=0x000000;;
+const CODE_COLORS={0xc8102e, 0x0b3d91, 0x00857c, 0x6a1b9a, 0xe35205, 0x1565c0, 0x2e7d32, 0x8d6e63};;
+
+//---------------- timing
+const REFRESH_MS=60000;;
+const RETRY_MS=15000;;
+const PAGE_MS=8000;;
+const WINDOW_S=5400;;			// "flights scheduled within 90 minutes"
+const GO_TO_GATE_MIN=30;;		// green card at or below this many minutes
+const MAX_PAGES=3;;
+const KEEP_DEPARTED_S=300;;		// show departed flights for 5 more minutes
+const KEEP_DUE_S=600;;			// flights past due but not departed: "NOW" for 10 minutes
+const KEEP_CANCELLED_S=600;;
+const STALE_S=300;;
+
+//---------------- data model
+const ST_SCHEDULED=0;;
+const ST_ESTIMATED=1;;
+const ST_DELAYED=2;;
+const ST_DEPARTED=3;;
+const ST_CANCELLED=4;;
+const ST_OTHER=5;;
+
+// times are the airport's local wall-clock time expressed as seconds (avionio's data-ts)
+struct Flight=[schedFl, etaFl, stateFl, stateTxtFl, destFl, iataFl, numberFl, codeFl, airlineFl];;
+
+var Airport;;
+var TzMode="newyork";;
+var TzHours=0;;
+var Flights;;
+var AirportName;;
+var Live=false;;
+var Demo=false;;
+var Updated;;
+var Shift=0;;			// added to every time (demo data only)
+var Started=false;;		// a first fetch has completed (success or failure)
+var Page=0;;
+var Screen;;
+var Snapshot;;
+var Offline=false;;
+var Fullscreen=false;;
+
+var FontHead;;
+var FontTime;;
+var FontDest;;
+var FontSmall;;
+var FontTiny;;
+
+//---------------- time
+fun _nthSunday(y, month, n)=
+	let date(timeFromDate(y, month, 1, 12, 0, 0)) -> [_, _, _, w, _, _, _] in
+	1 + (7-w)%7 + 7*(n-1);;
+
+fun nycOffset(t)=
+	let date(t) -> [y, _, _, _, _, _, _] in
+	let timeFromDate(y, 3, _nthSunday(y, 3, 2), 7, 0, 0) -> dstStart in
+	let timeFromDate(y, 11, _nthSunday(y, 11, 1), 6, 0, 0) -> dstEnd in
+	if t>=dstStart && t<dstEnd then -4*3600 else -5*3600;;
+
+fun tzOffset(t)= if TzMode=="newyork" then nycOffset(t) else TzHours*3600;;
+fun nowLocal()= let time() -> t in t+tzOffset(t);;
+
+// local wall-clock seconds -> ["9:41", "PM"]
+fun clock12(t)=
+	let date(t) -> [_, _, _, _, h, m, _] in
+	[strFormat("*:*", if h%12==0 then 12 else h%12, intPad0(2, m)), if h<12 then "AM" else "PM"];;
+
+fun clockText(t)= let clock12(t) -> [hm, ap] in strFormat("* *", hm, ap);;
+
+//---------------- parsing avionio's HTML
+fun _unescape(s)=
+	strReplace(strReplace(strReplace(strReplace(s, "&#39;", "'"), "&quot;", "\""), "&amp;", "&"), "&nbsp;", " ");;
+
+// text directly inside a node (ignores child tags, e.g. the codeshare-count link)
+fun _text(xml)=
+	if xml<>nil then
+	match xml with
+		tagXml _ _ childs -> _unescape(strTrim(strListConcat(listMap(childs, lambda(c)= match c with contentXml s -> s, _ -> nil)))),
+		contentXml s -> _unescape(strTrim(s));;
+
+fun _linkText(td)= let head(xmlFilterChilds(td, "a")) -> a in if a<>nil then _text(a) else _text(td);;
+
+fun _hm(s)= if strLength(s)>=5 then intFromStr(strLeft(s, 2))*60 + intFromStr(strSlice(s, 3, 2));;
+
+// sched (seconds) moved by the difference between two "HH:MM" texts, across midnight if needed
+fun _moved(sched, schedTxt, newTxt)=
+	let _hm(newTxt) -> n in
+	let _hm(schedTxt) -> s in
+	if n==nil || s==nil then sched
+	else
+	let n-s -> d in
+	let if d< -720 then d+1440 else if d>720 then d-1440 else d -> d in
+	sched+d*60;;
+
+fun shortAirline(s)=
+	let " Airlines"::" Airline"::" Air Lines"::" Airways"::nil -> suffixes in
+	let listFind(suffixes, lambda(x)= strEndsWith(s, x)) -> x in
+	if x==nil then s else strLeft(s, strLength(s)-strLength(x));;
+
+fun parseRow(tr)=
+	let xmlGetAttribute(tr, "class") -> cls in
+	if cls<>nil && strContains(cls, "tt-row") && !strContains(cls, "tt-child") then
+	let arrayFromList(xmlFilterChilds(tr, "td")) -> td in
+	if arrayLength(td)>=7 then
+	let head(xmlFilterChilds(td[4], "a")) -> a in
+	let xmlGetAttribute(a, "data-ts") -> ts in
+	if ts<>nil then
+	// data-ts is in milliseconds; intFromStr (like integer literals) wraps at 32 bits, so drop
+	// the last 3 digits as text instead of dividing (seconds fit in 31 bits until 2038)
+	let intFromStr(strLeft(ts, strLength(ts)-3)) -> sched in
+	let _text(td[0]) -> hhmm in
+	let _text(td[6]) -> st in
+	let _linkText(td[4]) -> number in
+	let
+		if strStartsWith(st, "Departed") then [ST_DEPARTED, _moved(sched, hhmm, strRight(st, 5))]
+		else if strStartsWith(st, "Cancel") then [ST_CANCELLED, sched]
+		else if strStartsWith(st, "Estimated") then [if strContains(cls, "warn") then ST_DELAYED else ST_ESTIMATED, _moved(sched, hhmm, strRight(st, 5))]
+		else if strStartsWith(st, "Scheduled") then [ST_SCHEDULED, sched]
+		else [ST_OTHER, sched]
+	-> [state, eta] in
+	[
+		schedFl=sched, etaFl=eta, stateFl=state, stateTxtFl=tuiLatin(strUppercase(st)),
+		destFl=tuiLatin(_text(td[3])), iataFl=_linkText(td[2]),
+		numberFl=number, codeFl=strLeft(number, 2), airlineFl=tuiLatin(shortAirline(_text(td[5])))
+	];;
+
+// -> [airport name, list of flights]
+fun parsePage(html)=
+	let htmlParse(html, 0, false) -> [xml, _] in
+	let head(xmlFilterChilds(xml, "body")) -> body in
+	let head(xmlFilterChilds(body, "main")) -> main in
+	let _text(head(xmlFilterChilds(main, "h1"))) -> title in
+	let head(xmlFilterChilds(head(xmlFilterChilds(main, "table")), "tbody")) -> tbody in
+	let listMap(xmlFilterChilds(tbody, "tr"), #parseRow) -> flights in
+	let if title==nil then nil else strPos(title, " (", 0) -> i in
+	[tuiLatin(if i==nil then title else strLeft(title, i)), flights];;
+
+fun dedupSort(flights)=
+	let hashmapCreate(8) -> seen in
+	let listFilter(flights, lambda(f)=
+		let strFormat("*/*", f.numberFl, f.schedFl) -> key in
+		if hashmapGet(seen, key)==nil then (hashmapSet(seen, key, true); true) else false
+	) -> l in
+	quicksort(l, lambda(a, b)= a.etaFl<b.etaFl);;
+
+//---------------- fetching
+fun pageUrl(i)=
+	strFormat("**/departures*", AVIONIO, strLowercase(Airport), if i==0 then "" else strFormat("?page=*", i));;
+
+fun onFetched(name, flights)=
+	set Flights=dedupSort(flights);
+	set AirportName=name;
+	set Live=true;
+	set Demo=false;
+	set Shift=0;
+	set Updated=time();
+	dataReady();;
+
+fun loadDemo()=
+	let fifoCreate() -> fifo in
+	let nil -> name in
+	(
+		for i=0;i<10 do
+			let load(strFormat("sample/*-departures-*.html", strLowercase(DEFAULT_AIRPORT), i)) -> html in
+			if html<>nil then
+			let parsePage(html) -> [n, l] in (
+				if name==nil then set name=n;
+				for f in l do fifoIn(fifo, f)
+			);
+		set Flights=dedupSort(fifoList(fifo));
+		set AirportName=name;
+		set Demo=true;
+		set Live=false;
+		set Updated=time();
+		reshiftDemo();
+		nil
+	);;
+
+// demo: move the sample so that its first flight leaves in 3 minutes
+fun reshiftDemo()=
+	let listFind(Flights, lambda(f)= f.stateFl<>ST_DEPARTED && f.stateFl<>ST_CANCELLED) -> f in
+	if f<>nil then set Shift=nowLocal()+180-f.etaFl;
+	nil;;
+
+fun onFetchFailed()=
+	echoLn strFormat("> * : no network", Airport);
+	if Flights==nil || Demo || time()-Updated>STALE_S then (if !Demo then loadDemo(); nil)
+	else (set Live=false; nil);
+	dataReady();;
+
+fun fetchPage(i, acc, name)=
+	if i>=NB_PAGES_FETCH then onFetched(name, acc)
+	else
+	let httpCreate(nil, pageUrl(i), "HTTP/1.0") -> h in
+	(
+		httpSetTimeout(h, 10000);
+		httpSend(h, lambda(code, data)=
+			if data==nil then (if i==0 then onFetchFailed() else onFetched(name, acc))
+			else
+			let parsePage(data) -> [n, l] in
+			if l==nil && i==0 then onFetchFailed()
+			else fetchPage(i+1, listConcat(acc, l), if name==nil then n else name)
+		);
+		nil
+	);;
+
+fun refresh()=
+	if Offline then onFetchFailed() else fetchPage(0, nil, nil);;
+
+//---------------- choosing what to show
+fun effective(f)= f.etaFl+Shift;;
+fun minutesLeft(f, now)= let effective(f)-now -> s in if s>=0 then s/60 else -((59-s)/60);;
+
+fun visibleFlights(now)=
+	listFilter(Flights, lambda(f)=
+		if f.stateFl==ST_DEPARTED then effective(f)>now-KEEP_DEPARTED_S
+		else if f.stateFl==ST_CANCELLED then f.schedFl+Shift>now-KEEP_CANCELLED_S
+		else effective(f)>now-KEEP_DUE_S);;
+
+fun take(l, n)= if l<>nil && n>0 then head(l)::take(tail(l), n-1);;
+fun skip(l, n)= if n<=0 then l else skip(tail(l), n-1);;
+
+// -> [flights to page through, true if they are all within the 90-minute window]
+fun selection(now)=
+	let visibleFlights(now) -> visible in
+	(
+		if Demo && listLength(visible)<CARDS then (
+			reshiftDemo();
+			set visible=visibleFlights(now)
+		);
+		let listFilter(visible, lambda(f)= effective(f)<=now+WINDOW_S) -> within in
+		if listLength(within)>=CARDS then [take(within, CARDS*MAX_PAGES), true]
+		else [take(visible, CARDS), false]
+	);;
+
+//---------------- drawing
+fun codeColor(code)=
+	let 0 -> h in (
+		for i=0;i<strLength(code) do set h=h*31+strGet(code, i);
+		CODE_COLORS[(h&0xffff)%arrayLength(CODE_COLORS)]
+	);;
+
+// simple "departures" pictogram: an aircraft taking off, in a 48 x 40 box (points in 1/4 px)
+const PLANE=listMap(
+	[44, 6]::[46, 9]::[44, 13]::[30, 18]::[27, 19]::[20, 31]::[16, 31]::[19, 21]::[10, 24]::[6, 25]::[3, 13]::[6, 13]::[11, 20]::[40, 7]::nil,
+	lambda([x, y])= [4*x, 4*y]);;
+
+fun drawHeader(bmp, now)=
+	bitmapFillRectangle(bmp, 0, 0, SCREEN_W, HEADER_H, YELLOW, nil);
+	bitmapBlit(bmp, MARGIN, 6, tuiShape(48, 40, PLANE, INK), 0, 0, nil, nil, BLEND_ALPHA);
+	bitmapFillRectangle(bmp, MARGIN+2, 42, 40, 3, INK, nil);
+	tuiText(bmp, MARGIN+62, HEADER_H/2, ALIGN_LEFT, "Departures", FontHead, INK);
+	tuiText(bmp, SCREEN_W-MARGIN, HEADER_H/2, ALIGN_RIGHT, clockText(now), FontTime, INK);
+	nil;;
+
+fun drawSubtitle(bmp, within, nbPages)=
+	bitmapFillRectangle(bmp, 0, HEADER_H, SCREEN_W, SCREEN_H-HEADER_H-STATUS_H, BG, nil);
+	let HEADER_H+SUB_H/2+2 -> cy in
+	let tuiTextWidth(FontTime, "NEXT FLIGHTS") -> w in
+	(
+		tuiText(bmp, MARGIN, cy, ALIGN_LEFT, "NEXT FLIGHTS", FontTime, WHITE);
+		tuiText(bmp, MARGIN+w+14, cy, ALIGN_LEFT,
+			if within then "Flights scheduled within 90 minutes" else "Next scheduled departures",
+			FontDest, SUBTITLE);
+		if nbPages>1 then
+			for i=0;i<nbPages do
+				let tuiDisc(10, if i==Page then WHITE else 0x4a5590) -> dot in
+				bitmapBlit(bmp, SCREEN_W-MARGIN-10-20*(nbPages-1-i), cy-5, dot, 0, 0, nil, nil, BLEND_ALPHA);
+		nil
+	);;
+
+fun cardStyle(f, mins)=
+	if f.stateFl==ST_CANCELLED then [CARD_RED, "CANCELLED"]
+	else if f.stateFl==ST_DEPARTED then [CARD_GREY, "DEPARTED"]
+	else if mins<=GO_TO_GATE_MIN then [CARD_GREEN, "GO TO GATE"]
+	else [CARD_BLUE, "RELAX"];;
+
+fun statusLine(f)=
+	let clockText(effective(f)) -> at in
+	match f.stateFl with
+		ST_SCHEDULED -> ["ON TIME", MUTED],
+		ST_ESTIMATED -> if f.etaFl==f.schedFl then ["ON TIME", MUTED] else [strFormat("NOW *", at), AMBER],
+		ST_DELAYED -> [strFormat("DELAYED  *", at), AMBER],
+		ST_DEPARTED -> [strFormat("DEPARTED *", at), MUTED],
+		ST_CANCELLED -> ["CANCELLED", CARD_RED],
+		_ -> [f.stateTxtFl, MUTED];;
+
+// the "departs in" dial
+fun drawDial(bmp, cx, cy, f, mins, color)=
+	let
+		if f.stateFl==ST_CANCELLED then [0, "--", nil]
+		else if mins<=0 || f.stateFl==ST_DEPARTED then [1000, "NOW", nil]
+		else if mins<100 then [mins*1000/90, strFromInt(mins), "MIN"]
+		else [1000, strFormat("*:*", mins/60, intPad0(2, mins%60)), "HRS"]
+	-> [frac, big, small] in
+	(
+		tuiRing(bmp, cx, cy, 52, 5, frac, PANEL, TRACK, color);
+		if small==nil then tuiText(bmp, cx, cy, ALIGN_CENTER, big, FontSmall, INK)
+		else (
+			tuiText(bmp, cx, cy-5, ALIGN_CENTER, big, if strLength(big)>3 then FontSmall else FontDest, INK);
+			tuiText(bmp, cx, cy+13, ALIGN_CENTER, small, FontTiny, MUTED)
+		);
+		nil
+	);;
+
+fun drawCard(bmp, x, y, f, now)=
+	let minutesLeft(f, now) -> mins in
+	let cardStyle(f, mins) -> [color, footer] in
+	let statusLine(f) -> [status, statusColor] in
+	let clock12(f.schedFl+Shift) -> [hm, ampm] in
+	(
+		tuiRoundRect(bmp, x, y, CARD_W, CARD_H, 14, color);
+		tuiText(bmp, x+CARD_W/2, y+8, ALIGN_CENTER, "DEPARTS IN", FontTiny, WHITE);
+		tuiRoundRect(bmp, x+6, y+16, CARD_W-12, 120, 10, PANEL);
+		// scheduled time, status
+		tuiText(bmp, x+14, y+40, ALIGN_LEFT, hm, FontTime, INK);
+		tuiText(bmp, x+17+tuiTextWidth(FontTime, hm), y+45, ALIGN_LEFT, ampm, FontTiny, INK);
+		tuiText(bmp, x+14, y+63, ALIGN_LEFT, tuiFit(FontTiny, status, CARD_W-80), FontTiny, statusColor);
+		drawDial(bmp, x+CARD_W-36, y+44, f, mins, color);
+		// airline band: code badge, short name, flight number
+		bitmapFillRectangle(bmp, x+6, y+74, CARD_W-12, 22, BAND, nil);
+		let codeColor(f.codeFl) -> cc in
+		tuiBullet(bmp, x+21, y+85, 18, f.codeFl, cc, FontTiny);
+		let strSlice(f.numberFl, 2, nil) -> num in
+		let tuiTextWidth(FontTiny, num) -> wNum in
+		(
+			tuiText(bmp, x+35, y+85, ALIGN_LEFT, tuiFit(FontSmall, f.airlineFl, CARD_W-58-wNum), FontSmall, INK);
+			tuiText(bmp, x+CARD_W-13, y+85, ALIGN_RIGHT, num, FontTiny, MUTED)
+		);
+		// destination and its airport code
+		tuiText(bmp, x+CARD_W/2, y+108, ALIGN_CENTER, tuiFit(FontDest, f.destFl, CARD_W-24), FontDest, INK);
+		let tuiTextWidth(FontTiny, f.iataFl)+18 -> wBadge in
+		tuiPill(bmp, x+CARD_W/2-wBadge/2, y+125, 18, f.iataFl, FontTiny, BADGE, INK);
+		// advice
+		tuiText(bmp, x+CARD_W/2, y+CARD_H-17, ALIGN_CENTER, footer, FontDest, WHITE);
+		nil
+	);;
+
+fun drawStatus(bmp)=
+	bitmapFillRectangle(bmp, 0, STATUS_Y, SCREEN_W, STATUS_H, BG_DARK, nil);
+	let STATUS_Y+STATUS_H/2 -> cy in
+	let
+		if !Started then ["CONNECTING", GREY, BLACK, "Checking network connection..."]
+		else if Live then ["LIVE", GREEN, WHITE, strFormat("Updated *", clockText(Updated+tzOffset(Updated)))]
+		else if Demo then ["DEMO", ORANGE, BLACK, "No network connection - showing example flights, not real times"]
+		else ["CONNECTION LOST", RED, WHITE, strFormat("Showing data from * - retrying", clockText(Updated+tzOffset(Updated)))]
+	-> [label, bg, fg, message] in
+	let tuiPill(bmp, MARGIN, cy, 18, label, FontTiny, bg, fg) -> w in
+	let tuiTextWidth(FontTiny, message) -> wMsg in
+	(
+		tuiText(bmp, MARGIN+w+10, cy, ALIGN_LEFT, message, FontTiny, if Demo then WHITE else SUBTITLE);
+		let strFormat("*  \$b7  data: avionio.com", if AirportName==nil then Airport else AirportName) -> right in
+		let SCREEN_W-MARGIN-(MARGIN+w+10+wMsg+20) -> room in
+		if room>40 then tuiText(bmp, SCREEN_W-MARGIN, cy, ALIGN_RIGHT, tuiFit(FontTiny, right, room), FontTiny, SUBTITLE);
+		nil
+	);;
+
+fun render()=
+	let nowLocal() -> now in
+	let if Flights==nil then [nil, true] else selection(now) -> [flights, within] in
+	let max(1, (listLength(flights)+CARDS-1)/CARDS) -> nbPages in
+	(
+		set Page=Page%nbPages;
+		drawHeader(Screen, now);
+		drawSubtitle(Screen, within, nbPages);
+		let skip(flights, Page*CARDS) -> l in
+		for i=0;i<CARDS do
+			let listGet(l, i) -> f in
+			if f<>nil then drawCard(Screen, GRID_X+(i%COLS)*(CARD_W+GAP_X), GRID_Y+(i/COLS)*(CARD_H+GAP_Y), f, now);
+		if Started && flights==nil then
+			tuiText(Screen, SCREEN_W/2, GRID_Y+CARD_H, ALIGN_CENTER, "No departures to show", FontTime, SUBTITLE);
+		drawStatus(Screen);
+		if Snapshot==nil then uiUpdate();
+		nil
+	);;
+
+//---------------- loops
+var SnapshotPage=0;;
+
+fun dataReady()=
+	set Started=true;
+	if Snapshot<>nil then (
+		set Page=SnapshotPage;
+		render();
+		save(pngFromBitmap(Screen, false), Snapshot);
+		echoLn strFormat("> saved *", Snapshot);
+		exit();
+		nil
+	)
+	else (render(); nil);;
+
+fun clockLoop()= render(); onTimeout(1000, #clockLoop); nil;;
+fun pageLoop()= set Page=Page+1; render(); onTimeout(PAGE_MS, #pageLoop); nil;;
+fun refreshLoop()=
+	let if Live then REFRESH_MS else RETRY_MS -> delay in (
+		refresh();
+		onTimeout(delay, #refreshLoop);
+		nil
+	);;
+
+fun onKey(code)=
+	if code==32 then (set Page=Page+1; render())
+	else if code=='r' || code=='R' then (refresh(); nil)
+	else if code=='q' || code=='Q' || code==27 then (exit(); nil);;
+
+//---------------- options
+fun confArgs()=
+	let load("airport.conf") -> conf in
+	if conf<>nil then
+	let fifoCreate() -> fifo in
+	(
+		for line in strLines(conf) do
+			let strCharPos(line, '#', 0) -> i in
+			let if i==nil then line else strLeft(line, i) -> line in
+			for word in strSplit(" ", strReplace(line, "\t", " ")) do
+				if !strEmpty(word) then fifoIn(fifo, word);
+		fifoList(fifo)
+	);;
+
+fun parseArgs(l)=
+	if l<>nil then
+	if strEmpty(head(l)) then parseArgs(tail(l))
+	else if head(l)=="--png" then (set Snapshot=head(tail(l)); parseArgs(tail(tail(l))))
+	else if head(l)=="--page" then (set SnapshotPage=intFromStr(head(tail(l))); parseArgs(tail(tail(l))))
+	else if head(l)=="--tz" then (
+		let strLowercase(head(tail(l))) -> z in
+		if z=="newyork" then (set TzMode="newyork"; nil)
+		else (set TzMode="fixed"; set TzHours=intFromStr(z); nil);
+		parseArgs(tail(tail(l)))
+	)
+	else if head(l)=="--offline" then (set Offline=true; parseArgs(tail(l)))
+	else if head(l)=="--fullscreen" then (set Fullscreen=true; parseArgs(tail(l)))
+	else (set Airport=strUppercase(head(l)); parseArgs(tail(l)));;
+
+fun main()=
+	set Airport=DEFAULT_AIRPORT;
+	parseArgs(listConcat(confArgs(), args()));	// command line wins over airport.conf
+	let tuiFontLoad("fonts/Helvetica_40_256.png") -> f40 in
+	let tuiFontLoad("fonts/Helvetica_20_256.png") -> f20 in
+	(
+		set FontHead=tuiFontScale(f40, 4, 5);			// 32 px
+		set FontTime=tuiFontTabular(tuiFontScale(f40, 7, 10));	// 28 px
+		set FontDest=tuiFontTabular(f20);			// 20 px
+		set FontSmall=tuiFontScale(f40, 2, 5);			// 16 px
+		set FontTiny=tuiFontTabular(tuiFontScale(f40, 3, 10))	// 12 px
+	);
+	echoLn strFormat("> airport board for *", Airport);
+	if Snapshot<>nil then (
+		set Screen=bitmapCreate(SCREEN_W, SCREEN_H, BG);
+		refresh();
+		nil
+	)
+	else (
+		uiStart(0, 0, SCREEN_W, SCREEN_H, if Fullscreen then UI_FULLSCREEN else UI_NORMAL, strFormat("Departures - *", Airport));
+		uiOnClose(lambda()= exit());
+		uiOnKeyDown(#onKey);
+		set Screen=uiBuffer();
+		render();
+		refreshLoop();
+		clockLoop();
+		onTimeout(PAGE_MS, #pageLoop);
+		nil
+	);;

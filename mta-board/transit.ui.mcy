@@ -12,6 +12,7 @@
 
 use core.2d.font;;
 use core.2d.png;;
+use core.2d.polygon;;
 
 //---------------- colours
 
@@ -207,6 +208,65 @@ fun tuiArrow(bmp, cx, cy, size, dir, color)=
 		let if dir>0 then cy-s+k else cy+s-k -> y in
 		bitmapFillRectangle(bmp, cx-k/2, y, 2*(k/2)+1, 1, color, nil);
 	bmp;;
+
+var _ShapeCache=hashmapCreate(6);;
+
+fun _cached(key, fMake)=
+	let hashmapGet(_ShapeCache, key) -> b in
+	if b<>nil then b
+	else let call fMake() -> b in (hashmapSet(_ShapeCache, key, b); b);;
+
+// filled rectangle with rounded corners (radius r), composited onto bmp
+fun tuiRoundRect(bmp, x, y, w, h, r, color)=
+	let _cached(strFormat("rr/*/*/*/*", w, h, r, color), lambda()=
+		let bitmapCreate(w, h, 0xff000000|color) -> p in (bitmapCorners(p, r, 0); p)
+	) -> p in
+	bitmapBlit(bmp, x, y, p, 0, 0, nil, nil, BLEND_ALPHA);;
+
+// anti-aliased filled polygon in a w x h box. points: list of [x, y] in units of 1/4 pixel
+// (i.e. coordinates for a 4w x 4h drawing), so shapes can be designed with sub-pixel precision
+fun tuiShape(w, h, points, color)=
+	let bitmapCreate(4*w, 4*h, color&0xffffff) -> hi in
+	let bitmapCreate(w, h, 0) -> b in
+	(
+		bitmapPolygon(hi, arrayFromList(listMap(points, lambda([px, py])= {px, py})), 0xff000000|color, nil);
+		bitmapResize(b, hi, true);
+		b
+	);;
+
+// wedge (pie slice) from 12 o'clock, clockwise, covering frac/1000 of the circle, in a D x D box
+fun _wedge(D, frac)=
+	let floatFromInt(D)/.2.0 -> r in
+	let 2+(frac*72)/1000 -> n in
+	let 6.2831853*.floatFromInt(frac)/.1000.0 -> span in
+	let fifoCreate() -> f in
+	(
+		fifoIn(f, {D/2, D/2});
+		for k=0;k<=n do
+			let (span*.floatFromInt(k)/.floatFromInt(n)) -. 1.5707963 -> a in
+			fifoIn(f, {intFromFloat(r+.(r*.cos(a))), intFromFloat(r+.(r*.sin(a)))});
+		arrayFromList(fifoList(f))
+	);;
+
+// progress ring (like a countdown dial): a disc of colour 'fill' with a 'track' ring of
+// width 'thick', and the part frac/1000 of the ring painted 'arc', starting at 12 o'clock.
+// Anti-aliased, and cached by parameters.
+fun tuiRing(bmp, cx, cy, d, thick, frac, fill, track, arc)=
+	let max(0, min(1000, frac)) -> frac in
+	let _cached(strFormat("ring/*/*/*/*/*/*", d, thick, frac, fill, track, arc), lambda()=
+		let 4*d -> D in
+		let 4*thick -> T in
+		let bitmapCreate(D, D, fill&0xffffff) -> hi in
+		let bitmapCreate(d, d, 0) -> b in
+		(
+			bitmapFillCircle(hi, 0, 0, D, D, 0xff000000|(if frac>=1000 then arc else track), nil);
+			if frac>0 && frac<1000 then bitmapPolygon(hi, _wedge(D, frac), 0xff000000|arc, nil);
+			bitmapFillCircle(hi, T, T, D-2*T, D-2*T, 0xff000000|fill, nil);
+			bitmapResize(b, hi, true);
+			b
+		)
+	) -> b in
+	bitmapBlit(bmp, cx-d/2, cy-d/2, b, 0, 0, nil, nil, BLEND_ALPHA);;
 
 //---------------- marquee (scrolling ticker)
 

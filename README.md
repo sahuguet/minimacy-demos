@@ -25,9 +25,28 @@ A NYC-subway countdown board for an 800×480 display. It shows real-time departu
 | Folder | What |
 |---|---|
 | [`mta-board/`](mta-board/) | The app (`mta.board.mcy`) and `transit.ui`, a small widget library for transit displays: themes, fonts and font scaling, text fitting, route bullets, status tags, scrolling ticker |
-| [`raspberry-pi/`](raspberry-pi/) | Running it on a Raspberry Pi 4 (ready-made SD card zip under [Releases](https://github.com/sahuguet/minimacy-demos/releases/latest)): a bare-metal SD card (Minimacy only, no Linux), or Raspberry Pi OS. Includes a rebuilt Minimacy image with an 800×480 screen mode and the patch for it. |
+| [`airport-board/`](airport-board/) | The airport board (`airport.board.mcy`) with its copy of `transit.ui` |
+| [`raspberry-pi/`](raspberry-pi/) | Running the boards on a Raspberry Pi 4; one SD card carries both, and `app.conf` picks which starts (ready-made SD card zip under [Releases](https://github.com/sahuguet/minimacy-demos/releases/latest)): a bare-metal SD card (Minimacy only, no Linux), or Raspberry Pi OS. Includes a rebuilt Minimacy image with an 800×480 screen mode and the patch for it. |
 | [`NOTES.md`](NOTES.md) | What Minimacy's graphics and fonts can and can't do, how to design a transit UI library around that, porting notes, and size/memory measurements |
 | [`skills/minimacy/`](skills/minimacy/) | A [Claude skill](https://docs.claude.com/en/docs/claude-code/skills) with practical knowledge of Minimacy, so Claude can work with the language and its tools reliably |
+
+## Airport "Next flights" board
+
+Departures for an airport (LaGuardia by default) as a grid of flight cards, modelled on LaGuardia Terminal B's screens and using the data source of the official [airport-display example](https://github.com/ambermind/airport-display). Same 800×480 display.
+
+| | |
+|---|---|
+| ![airport live](screenshots/airport-live.png) | ![airport demo](screenshots/airport-demo.png) |
+| Live: departed, time changes, delays; at night the next morning's flights fill the grid | Demo mode: GO TO GATE / RELAX / CANCELLED |
+
+**Features**
+- a "departs in" dial on every card;
+- time-change and delay notices;
+- GO TO GATE (30 min or less) and RELAX advice, plus departed and cancelled cards;
+- eight cards per page, rotating every 8 s;
+- the same LIVE / DEMO / CONNECTION LOST states as the MTA board.
+
+Code in [`airport-board/`](airport-board/).
 
 ## Quick start (macOS)
 
@@ -36,6 +55,7 @@ git clone https://github.com/ambermind/minimacy
 git clone https://github.com/sahuguet/minimacy-demos
 cd minimacy/macos/cmdline && make nox && make x11 && cd ../../..   # X11 build needs XQuartz
 minimacy/bin/minimacyMacX11 -s minimacy-demos/mta-board/mta.board.mcy
+minimacy/bin/minimacyMacX11 -s minimacy-demos/airport-board/airport.board.mcy
 ```
 
 ## Status and caveats

@@ -1,6 +1,6 @@
-# MTA board on a Raspberry Pi with an 800×480 HDMI panel
+# The boards on a Raspberry Pi with an 800×480 HDMI panel
 
-The board is laid out for **800×480**, three departures, and set up for a 7-inch **HDMI** panel at that resolution.
+Both demos, the **MTA board** (`../mta-board`) and the **airport board** (`../airport-board`), are laid out for **800×480** and set up for a 7-inch **HDMI** panel at that resolution. One SD card carries both. The first word of `app.conf` on the card chooses which starts: `mta.board` (default) or `airport.board`.
 
 There are two ways to run it. Both need a network connection for live data. Without one, the board runs in **demo mode**: example departures under an orange DEMO tag, with a notice that the times aren't real. It turns LIVE by itself once the network works.
 
@@ -24,12 +24,20 @@ A15            # stop id from all_stops.json (R16 = Times Sq-42 St)
 --theme dark   # dark | light | auto
 ```
 
+For the airport board, `airport.conf` (in `../airport-board/`, or on the card):
+
+```
+LGA            # IATA code on avionio.com
+--tz newyork   # the airport's time zone: newyork, or fixed hours such as -8
+```
+
 ## A. Bare metal on a Raspberry Pi 4
 
 1. Format a microSD card as **FAT32** with a Master Boot Record. On a Mac: Disk Utility → select the card device → Erase → Format "MS-DOS (FAT)", Scheme "Master Boot Record". This erases the card.
 2. Put the files on it. Either download `mta-board-sd-card-pi4-800x480.zip` from the [latest release](https://github.com/sahuguet/minimacy-demos/releases/latest), unzip it, and copy the **contents** of `mta-board-sd-card/` to the card. Or build the files yourself: `make-sd-card.sh` combines the platform files in `sd-card/` with the board from `../mta-board/`:
    ```sh
-   sh raspberry-pi/make-sd-card.sh "/Volumes/NO NAME"     # your card's volume name
+   sh raspberry-pi/make-sd-card.sh "/Volumes/NO NAME"                 # MTA board; your card's volume name
+   sh raspberry-pi/make-sd-card.sh --app airport "/Volumes/NO NAME"   # airport board
    ```
    Or run it without an argument and copy the contents of `raspberry-pi/build/sd-card/` to the card root. The root must contain `config.txt`, `minimacyRpi4.img`, `start4.elf`, `boot.mcy`, `mta.board.mcy`, `fonts/` and so on, not a folder containing them.
 3. Eject the card and put it in the Pi. Connect the panel to **HDMI 0**, the micro-HDMI port **next to the USB-C power port**. On HDMI 1 you'll only ever see the firmware's rainbow screen. Connect an **Ethernet cable** for live data (optionally a USB keyboard: N/S, Space, T, A, R), and power on.

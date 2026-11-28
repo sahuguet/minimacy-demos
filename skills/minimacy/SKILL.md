@@ -63,6 +63,7 @@ These are the errors you will actually hit. Each one was found the hard way:
 - **Globals (`var`, `const`) must start with an uppercase letter** (`name of definition expected, should start with uppercase`). Locals and functions are lowercase.
 - **`export` hides everything else in the package — including the fields of an `export struct`.** Another package then gets `field name expected (found 'x')` when reading `t.x`. If callers need struct fields, don't use `export` in that package; rely on the `_` prefix for privacy (that's what `core.2d.font` does). The compiler listing marks hidden definitions with `*` instead of `:`.
 - **Char literals:** `'a'` works, `' '` does not parse — use `32`.
+- **Integers parsed from text wrap at 32 bits, even on 64-bit VMs:** `intFromStr("2147483648")` is `-2147483648`, `intFromStr("1795813200000")` is `516870272`, and integer literals in source behave the same. Unix seconds fit (until 2038); millisecond timestamps don't. Cut the last 3 digits as text (`strLeft(s, strLength(s)-3)`) before converting.
 - **`match` can't destructure lists with constants** (`"--png"::file::rest -> …` → `unknown label`). Use `if head(l)=="--png" then … head(tail(l)) …`.
 - **Type errors print "Provisional infered types"** — read that list; the mismatch is usually a branch or a `set` returning a value.
 - Old-syntax code (`f a b`, `fun f x y =`, `lambda x = …`, `@Type` annotations) must be rewritten to `f(a, b)`, `fun f(x, y)=`, `lambda(x)= …`.
@@ -94,7 +95,8 @@ Read `references/graphics-fonts.md` before drawing anything non-trivial. The sho
 ## Networking & data
 
 - HTTPS works out of the box (TLS 1.2/1.3 implemented in Minimacy). Non-blocking: `let httpCreate(nil, url, "HTTP/1.0") -> h in (httpSetTimeout(h, 8000); httpSend(h, lambda(code, data)= …))` — the callback gets `nil` data on failure/timeout, which doubles as a connectivity check. Blocking: `httpGet(url)` (uses `await`).
-- JSON: `let jsonParse(data, 0) -> [json, _] in jsonStringGet(jsonFieldGet(json, "name"))`, `jsonListGet` for arrays. Strings are UTF-8 bytes; `latinFromU8` converts for Latin-1 fonts. XML: `core.util.xml`. No protobuf.
+- JSON: `let jsonParse(data, 0) -> [json, _] in jsonStringGet(jsonFieldGet(json, "name"))`, `jsonListGet` for arrays. Strings are UTF-8 bytes; `latinFromU8` converts for Latin-1 fonts. No protobuf.
+- HTML/XML (`core.util.xml`): `let htmlParse(html, 0, false) -> [xml, _] in …`, then walk with `xmlFilterChilds(node, "tag")` (a list), `xmlGetAttribute(node, "class")`. Nodes are `export sum Xml= tagXml tag attributes childs, contentXml text`. **`xmlGetContent` returns nil when a node has several children** (e.g. `Text <a>1</a>`): collect the direct `contentXml` children yourself with a `match`. HTML entities like `&amp;` may need decoding. Scraping a site's HTML is fragile: check the live markup before relying on an old example.
 - Time: `time()` = Unix seconds (UTC), `date(t)` → `[y, month, d, weekday, h, m, s]`, `timeFromDate(y, mo, d, h, mi, s)`. No time-zone support: compute offsets yourself.
 
 ## Bare metal (Raspberry Pi 4, RP2350, UEFI)

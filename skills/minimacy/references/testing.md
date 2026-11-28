@@ -20,6 +20,10 @@
 
 To test state machines (connection states, theme toggles, data expiry) without waiting or unplugging networks: copy the app to a scratch directory, patch the snapshot path (e.g. right before `save(...)`) with a sequence of direct calls — `onKey('t')`, `onData(0, "A15N", nil)` to simulate a failed fetch, shifting stored timestamps to simulate elapsed time — and `echoLn` the state after each step. Keep the real code untouched.
 
+## Demo data can hide time bugs
+
+If a demo mode shifts sample times to look current (a common trick for signage), it also hides any error in absolute time handling, such as wrong timestamp parsing or time zones. Always render with **live** data too, and print parsed times with `fullDate` when something looks empty or misplaced.
+
 ## Memory
 
 - `gc(); echoLn strFormat("> heap: * bytes", memoryRecount());` gives live heap bytes. Process-level peak: `/usr/bin/time -l` (macOS) → "maximum resident set size".

@@ -10,7 +10,8 @@
 //   - LED blinking about once a second  = Minimacy is running
 //   - dark-blue status page             = the screen works; each line shows a start-up step
 // Then it brings up Ethernet (DHCP), sets the clock (NTP; the Pi has no real-time clock and
-// time() starts at 0) and starts the board. If a step fails or hangs, the board still starts:
+// time() starts at 0) and starts the app named in app.conf (a package name, e.g. mta.board or
+// airport.board; default mta.board). If a step fails or hangs, the board still starts:
 // at the latest WATCHDOG_MS after power-on, and in DEMO mode if there is no network.
 
 use core.2d.font;;
@@ -39,12 +40,21 @@ var ModeNote="";;
 var Started=false;;
 var Led=false;;
 var T0=timeMs();;
+var App="mta.board";;	// replaced by the first word of app.conf
+
+fun readApp()=
+	let load("app.conf") -> conf in
+	if conf<>nil then
+	for line in strLines(conf) do
+		let strTrim(line) -> w in
+		if !strEmpty(w) && strGet(w, 0)<>'#' then (set App=w; return nil);
+	nil;;
 
 fun draw()=
 	if Screen<>nil && !Started then (
 		bitmapErase(Screen, BG);
 		tuiText(Screen, 32, 44, ALIGN_LEFT, "Minimacy is running", Big, WHITE);
-		tuiText(Screen, 32, 88, ALIGN_LEFT, strFormat("MTA board start-up   \$b7   * s*", (timeMs()-T0)/1000, ModeNote), Small, GREY);
+		tuiText(Screen, 32, 88, ALIGN_LEFT, strFormat("Starting * on Minimacy   \$b7   * s*", App, (timeMs()-T0)/1000, ModeNote), Small, GREY);
 		for s, i of Steps do
 			if s<>nil then let s -> [text, color] in
 				tuiText(Screen, 32, 150+i*52, ALIGN_LEFT, text, Small, color);
@@ -68,10 +78,10 @@ fun heartbeat()=
 
 fun startBoard()=
 	if !Started then (
-		step(4, "Starting the board... (if this stays, the board failed: see the serial port)", AMBER);
+		step(4, strFormat("Starting *... (if this stays, it failed: see the serial port)", App), AMBER);
 		set Started=true;
 		echoLn strFormat("> boot: clock is *", fullDate(time()));
-		start("mta.board");
+		start(App);
 		nil
 	);;
 
@@ -113,7 +123,8 @@ fun network()=
 	);;
 
 fun main()=
-	echoLn "> boot: MTA board - bare-metal boot";
+	readApp();
+	echoLn strFormat("> boot: bare-metal boot, app *", App);
 	ledInit();
 	set Big=tuiFontLoad("fonts/Helvetica_40_256.png");
 	set Small=tuiFontLoad("fonts/Helvetica_20_256.png");
