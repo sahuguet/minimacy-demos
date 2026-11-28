@@ -8,22 +8,27 @@
 //   <minimacy>/bin/minimacyMacX11 -s airport-board/airport.board.mcy [AIRPORT] [options]
 //
 //   AIRPORT       IATA code on avionio.com (default LGA)
-//   --tz Z        airport time zone: newyork (default, US Eastern with daylight saving) or a
-//                 fixed offset in hours, e.g. -8 or 1. Avionio gives local wall-clock times.
+//   --tz Z        the airport's time zone: newyork, chicago, denver, losangeles (US rules),
+//                 paris, london (European rules), or a fixed offset in hours, e.g. 9.
+//                 Avionio gives local wall-clock times, compared with the local time there
+//                 for the countdowns. Default: from AIRPORTS below (US Eastern if unknown).
+//   --clock 12|24 12-hour (AM/PM) or 24-hour times. Default: from AIRPORTS (12 if unknown)
 //   --png FILE    headless mode: render one frame to FILE and exit (works with the no-GUI VM)
 //   --page N      with --png: render page N (0-based)
 //   --offline     don't use the network: demo mode with the bundled sample
 //   --fullscreen  borderless window covering the screen (use when the screen is 800 x 480)
-//   --terminal T  only flights departing from terminal T (e.g. B); flights whose terminal
-//                 isn't known yet are kept. Default: all terminals
+//   --terminal T  only flights departing from terminals starting with T (B at LGA; 2 or 2F at
+//                 CDG); flights whose terminal isn't known yet are kept. Default: all terminals
 //
 // The same options can be written in airport.conf next to this file.
 // keys: SPACE next page, R refresh now, Q or ESC quit
 //
 // Data: https://www.avionio.com/widget/en/<airport>/departures (HTML, 3 pages per refresh),
-// parsed with core.util.xml like the original example. Codeshare duplicates are dropped.
+// parsed with core.util.xml like the original example. Codeshare duplicates and cargo flights
+// (CARGO_WORDS in the airline name) are dropped.
 // Terminal and gate: avionio's page for each flight (https://www.avionio.com/en/flight/b6-1199),
-// fetched in the background for flights in the next 2 hours and the ones on screen, one request
+// fetched in the background for the flights the board can show (and, with --terminal, all
+// flights in the next 2 hours, to know which ones to keep), one request
 // at a time; gates usually appear a few hours before departure ("GATE TBA" until then).
 // Airline logos: https://pics.avs.io (square, 64 px), else https://images.kiwi.com, fetched once
 // per airline at run time (nothing is stored in the repository); a code badge until they arrive.
@@ -48,6 +53,8 @@ const NB_PAGES_FETCH=3;;
 const FLIGHT_URL="https://www.avionio.com/en/flight/";;
 const LOGO_SOURCES="https://pics.avs.io/al_square/64/64/*.png"::"https://images.kiwi.com/airlines/64x64/*.png"::nil;;
 const LOGO_SIZE=18;;
+// airline names containing one of these are cargo operators: not on a passenger board
+const CARGO_WORDS="Cargo"::"FedEx"::"UPS"::"DHL"::"MNG"::"Atlas Air"::"Kalitta"::"Cargolux"::"AeroLogic"::"Challenge"::"Western Global"::"ASL Airlines"::"Swiftair"::nil;;
 
 //---------------- layout: 800 x 480 panel (7")
 const SCREEN_W=800;;
@@ -120,8 +127,29 @@ const ST_OTHER=5;;
 struct Flight=[schedFl, etaFl, stateFl, stateTxtFl, destFl, iataFl, numberFl, codeFl, airlineFl];;
 
 var Airport;;
-var TzMode="newyork";;
+var TzMode;;			// nil until set by --tz or by the airport's defaults
 var TzHours=0;;
+var Clock24;;
+
+// time zone and clock style of some airports, used unless --tz / --clock say otherwise
+const AIRPORTS=
+	["newyork", false, "LGA"::"JFK"::"EWR"::"BOS"::"DCA"::"IAD"::"PHL"::"ATL"::"MIA"::"MCO"::"CLT"::"DTW"::nil]::
+	["chicago", false, "ORD"::"MDW"::"DFW"::"IAH"::"MSP"::"STL"::nil]::
+	["denver", false, "DEN"::"SLC"::nil]::
+	["losangeles", false, "LAX"::"SFO"::"SEA"::"LAS"::"SAN"::"PDX"::nil]::
+	["paris", true, "CDG"::"ORY"::"NCE"::"LYS"::"MRS"::"AMS"::"FRA"::"MUC"::"MAD"::"BCN"::"FCO"::"ZRH"::"BRU"::"VIE"::"CPH"::nil]::
+	["london", true, "LHR"::"LGW"::"STN"::"MAN"::"DUB"::"LIS"::nil]::
+	nil;;
+
+fun applyAirportDefaults()=
+	let listFind(AIRPORTS, lambda([_, _, codes])= listContains(codes, Airport)) -> found in
+	let if found==nil then ["newyork", false, nil] else found -> [tz, h24, _] in
+	(
+		if found==nil && TzMode==nil then echoLn strFormat("> * : time zone unknown, using US Eastern (set --tz)", Airport);
+		if TzMode==nil then set TzMode=tz;
+		if Clock24==nil then set Clock24=h24;
+		nil
+	);;
 var Flights;;
 var AirportName;;
 var Live=false;;
@@ -151,21 +179,42 @@ fun _nthSunday(y, month, n)=
 	let date(timeFromDate(y, month, 1, 12, 0, 0)) -> [_, _, _, w, _, _, _] in
 	1 + (7-w)%7 + 7*(n-1);;
 
-fun nycOffset(t)=
+// US rules: daylight time from 2:00 local on the second Sunday of March to 2:00 local on the
+// first Sunday of November. base: standard offset in hours (-5 New York ... -8 Los Angeles)
+fun usOffset(t, base)=
 	let date(t) -> [y, _, _, _, _, _, _] in
-	let timeFromDate(y, 3, _nthSunday(y, 3, 2), 7, 0, 0) -> dstStart in
-	let timeFromDate(y, 11, _nthSunday(y, 11, 1), 6, 0, 0) -> dstEnd in
-	if t>=dstStart && t<dstEnd then -4*3600 else -5*3600;;
+	let timeFromDate(y, 3, _nthSunday(y, 3, 2), 2-base, 0, 0) -> dstStart in
+	let timeFromDate(y, 11, _nthSunday(y, 11, 1), 1-base, 0, 0) -> dstEnd in
+	(if t>=dstStart && t<dstEnd then base+1 else base)*3600;;
 
-fun tzOffset(t)= if TzMode=="newyork" then nycOffset(t) else TzHours*3600;;
+// European Union / UK rules: summer time from the last Sunday of March to the last Sunday of
+// October, switching at 01:00 UTC
+fun _lastSunday(y, month)=
+	let date(timeFromDate(y, month, 31, 12, 0, 0)) -> [_, _, _, w, _, _, _] in 31-w;;	// March and October have 31 days
+
+fun europeOffset(t, base)=
+	let date(t) -> [y, _, _, _, _, _, _] in
+	let timeFromDate(y, 3, _lastSunday(y, 3), 1, 0, 0) -> dstStart in
+	let timeFromDate(y, 10, _lastSunday(y, 10), 1, 0, 0) -> dstEnd in
+	(if t>=dstStart && t<dstEnd then base+1 else base)*3600;;
+
+fun tzOffset(t)=
+	if TzMode=="newyork" then usOffset(t, -5)
+	else if TzMode=="chicago" then usOffset(t, -6)
+	else if TzMode=="denver" then usOffset(t, -7)
+	else if TzMode=="losangeles" then usOffset(t, -8)
+	else if TzMode=="paris" then europeOffset(t, 1)
+	else if TzMode=="london" then europeOffset(t, 0)
+	else TzHours*3600;;
 fun nowLocal()= let time() -> t in t+tzOffset(t);;
 
-// local wall-clock seconds -> ["9:41", "PM"]
+// local wall-clock seconds -> ["9:41", "PM"], or ["21:41", ""] with --clock 24
 fun clock12(t)=
 	let date(t) -> [_, _, _, _, h, m, _] in
-	[strFormat("*:*", if h%12==0 then 12 else h%12, intPad0(2, m)), if h<12 then "AM" else "PM"];;
+	if Clock24 then [strFormat("*:*", intPad0(2, h), intPad0(2, m)), ""]
+	else [strFormat("*:*", if h%12==0 then 12 else h%12, intPad0(2, m)), if h<12 then "AM" else "PM"];;
 
-fun clockText(t)= let clock12(t) -> [hm, ap] in strFormat("* *", hm, ap);;
+fun clockText(t)= let clock12(t) -> [hm, ap] in if strEmpty(ap) then hm else strFormat("* *", hm, ap);;
 
 //---------------- parsing avionio's HTML
 fun _unescape(s)=
@@ -211,6 +260,8 @@ fun parseRow(tr)=
 	let _text(td[0]) -> hhmm in
 	let _text(td[6]) -> st in
 	let _linkText(td[4]) -> number in
+	let _text(td[5]) -> airline in
+	if nil==listFind(CARGO_WORDS, lambda(w)= strContains(airline, w)) then
 	let
 		if strStartsWith(st, "Departed") then [ST_DEPARTED, _moved(sched, hhmm, strRight(st, 5))]
 		else if strStartsWith(st, "Cancel") then [ST_CANCELLED, sched]
@@ -221,7 +272,7 @@ fun parseRow(tr)=
 	[
 		schedFl=sched, etaFl=eta, stateFl=state, stateTxtFl=tuiLatin(strUppercase(st)),
 		destFl=tuiLatin(_text(td[3])), iataFl=_linkText(td[2]),
-		numberFl=number, codeFl=strLeft(number, 2), airlineFl=tuiLatin(shortAirline(_text(td[5])))
+		numberFl=number, codeFl=strLeft(number, 2), airlineFl=tuiLatin(shortAirline(airline))
 	];;
 
 // -> [airport name, list of flights]
@@ -260,8 +311,10 @@ fun loadDemo()=
 	let fifoCreate() -> fifo in
 	let nil -> name in
 	(
+		// this airport's sample if there is one, else LaGuardia's
+		let if nil<>load(strFormat("sample/*-departures-0.html", strLowercase(Airport))) then Airport else DEFAULT_AIRPORT -> sample in
 		for i=0;i<10 do
-			let load(strFormat("sample/*-departures-*.html", strLowercase(DEFAULT_AIRPORT), i)) -> html in
+			let load(strFormat("sample/*-departures-*.html", strLowercase(sample), i)) -> html in
 			if html<>nil then
 			let parsePage(html) -> [n, l] in (
 				if name==nil then set name=n;
@@ -427,11 +480,14 @@ fun queueLogo(code)=
 fun queueBackground(shown)=
 	if !Demo then
 	let nowLocal() -> now in
+	let let selection(now) -> [l, _] in l -> showable in
 	(
 		for f in Flights do queueLogo(f.codeFl);
-		for f in Flights do
-			if f.stateFl<>ST_DEPARTED && f.stateFl<>ST_CANCELLED &&
-				(effective(f)<=now+DETAILS_AHEAD_S || listContains(shown, f)) then queueDetails(f);
+		for f in shown do queueDetails(f);		// what's on screen first
+		for f in showable do queueDetails(f);
+		if Terminal<>nil then			// the filter needs the terminal of every flight soon
+			for f in Flights do
+				if f.stateFl<>ST_DEPARTED && f.stateFl<>ST_CANCELLED && effective(f)<=now+DETAILS_AHEAD_S then queueDetails(f);
 		nil
 	);
 	nil;;
@@ -441,7 +497,8 @@ fun gateOf(f)=
 	if Demo then (
 		let 0 -> h in (
 			for i=0;i<strLength(f.numberFl) do set h=h*31+strGet(f.numberFl, i);
-			["B", strFromInt(20+(h&0xffff)%40)]
+			if Airport=="CDG" then ["2E", strFormat("K*", 20+(h&0xffff)%30)]
+			else ["B", strFromInt(20+(h&0xffff)%40)]
 		)
 	)
 	else let hashmapGet(Details, detailKey(f)) -> d in
@@ -451,7 +508,7 @@ fun gateOf(f)=
 fun effective(f)= f.etaFl+Shift;;
 fun minutesLeft(f, now)= let effective(f)-now -> s in if s>=0 then s/60 else -((59-s)/60);;
 
-fun terminalOk(f)= Terminal==nil || (let gateOf(f) -> [t, _] in t==nil || t==Terminal);;
+fun terminalOk(f)= Terminal==nil || (let gateOf(f) -> [t, _] in t==nil || strStartsWith(t, Terminal));;
 
 fun visibleFlights(now)=
 	listFilter(Flights, lambda(f)=
@@ -687,10 +744,11 @@ fun parseArgs(l)=
 	else if head(l)=="--page" then (set SnapshotPage=intFromStr(head(tail(l))); parseArgs(tail(tail(l))))
 	else if head(l)=="--tz" then (
 		let strLowercase(head(tail(l))) -> z in
-		if z=="newyork" then (set TzMode="newyork"; nil)
+		if listContains("newyork"::"chicago"::"denver"::"losangeles"::"paris"::"london"::nil, z) then (set TzMode=z; nil)
 		else (set TzMode="fixed"; set TzHours=intFromStr(z); nil);
 		parseArgs(tail(tail(l)))
 	)
+	else if head(l)=="--clock" then (set Clock24=head(tail(l))=="24"; parseArgs(tail(tail(l))))
 	else if head(l)=="--offline" then (set Offline=true; parseArgs(tail(l)))
 	else if head(l)=="--fullscreen" then (set Fullscreen=true; parseArgs(tail(l)))
 	else if head(l)=="--terminal" then (
@@ -703,6 +761,7 @@ fun parseArgs(l)=
 fun main()=
 	set Airport=DEFAULT_AIRPORT;
 	parseArgs(listConcat(confArgs(), args()));	// command line wins over airport.conf
+	applyAirportDefaults();
 	let tuiFontLoad("fonts/Helvetica_40_256.png") -> f40 in
 	let tuiFontLoad("fonts/Helvetica_20_256.png") -> f20 in
 	(

@@ -32,16 +32,17 @@ A NYC-subway countdown board for an 800×480 display. It shows real-time departu
 
 ## Airport "Next flights" board
 
-Departures for an airport (LaGuardia by default) as a grid of flight cards, modelled on LaGuardia Terminal B's screens and using the data source of the official [airport-display example](https://github.com/ambermind/airport-display). Same 800×480 display.
+Departures for an airport as a grid of flight cards, set up for **Paris CDG** and also tested with **New York LaGuardia**. The cards are modelled on LaGuardia Terminal B's screens, and the data source is the one used by the official [airport-display example](https://github.com/ambermind/airport-display). Same 800×480 display.
 
 | | |
 |---|---|
-| ![airport live](screenshots/airport-live.png) | ![airport demo](screenshots/airport-demo.png) |
-| Live: departed, time changes, delays; at night the next morning's flights fill the grid | Demo mode: GO TO GATE / RELAX / CANCELLED |
+| ![CDG live](screenshots/airport-cdg-live.png) | ![CDG demo](screenshots/airport-cdg-demo.png) |
+| CDG, live: airline logos, terminals and gates, 24-hour clock | CDG, demo mode: GO TO GATE, a time change, a cancellation |
 
 **Features**
 - a "departs in" dial on every card;
-- airline logos, plus terminal and gate (fetched per flight); `--terminal B` turns it into a single-terminal board;
+- airline logos, plus terminal and gate (fetched per flight); `--terminal 2E` turns it into a single-terminal board;
+- the time zone and 12/24-hour clock follow the airport (47 known airports, US and European daylight-saving rules); cargo flights are left out;
 - time-change and delay notices;
 - GO TO GATE (30 min or less) and RELAX advice, plus departed and cancelled cards;
 - eight cards per page, rotating every 8 s;
