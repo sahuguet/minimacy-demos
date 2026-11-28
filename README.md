@@ -40,9 +40,9 @@ minimacy/bin/minimacyMacX11 -s minimacy-demos/mta-board/mta.board.mcy
 
 ## Status and caveats
 
-- **Raspberry Pi packaging is untested:** assembled and compile-checked, but not yet run on hardware. See `raspberry-pi/README.md` for what to watch for.
+- **Raspberry Pi:** the bare-metal SD card runs on a Pi 4 with an 800×480 HDMI panel (on HDMI 0), in DEMO mode; live data over Ethernet and the Raspberry Pi OS route haven't been tried on hardware yet. See `raspberry-pi/README.md`.
 - **Fonts:** the Helvetica font atlases in `mta-board/fonts/` are bitmaps rendered from Helvetica. Check the licence before redistributing them.
-- **Other licences:** the Raspberry Pi firmware files are covered by `raspberry-pi/sd-card/LICENCE.broadcom`. Minimacy itself is GPL-3.0: `minimacyRpi4.img` is built from the Minimacy 2.1.6 sources plus `raspberry-pi/image-build/800x480-mode.patch`.
+- **Other licences:** the Raspberry Pi firmware files are covered by `raspberry-pi/sd-card/LICENCE.broadcom`. Minimacy itself is GPL-3.0: `minimacyRpi4.img` is the official Minimacy 2.1.6 image with its screen-mode table patched by `raspberry-pi/image-build/patch-official-image.py`; sources are at https://github.com/ambermind/minimacy.
 
 ## Using the Claude skill
 

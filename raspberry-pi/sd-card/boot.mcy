@@ -4,51 +4,133 @@
 // Ethernet and the SD card, mounts the card, then runs start("boot"): files on the card take
 // priority over the built-in ones, so this file replaces the default console.
 //
-// Bare metal has no OS services, so before starting the board we:
-//   1. bring up Ethernet and get an address by DHCP (no Wi-Fi driver: use a cable)
-//   2. set the clock by NTP - the Pi has no real-time clock, time() starts at 0 on power-up,
-//      and the countdowns need the real time
-// If either step fails, the board still starts: it shows the bundled sample data (OFFLINE).
+// On a bare-metal Pi, Minimacy's text output (echoLn, errors) goes ONLY to the serial port
+// (GPIO 14/15, 115200 baud); the screen shows the firmware's rainbow until a program draws.
+// So this file shows its progress on screen right away, and blinks the green ACT LED:
+//   - LED blinking about once a second  = Minimacy is running
+//   - dark-blue status page             = the screen works; each line shows a start-up step
+// Then it brings up Ethernet (DHCP), sets the clock (NTP; the Pi has no real-time clock and
+// time() starts at 0) and starts the board. If a step fails or hangs, the board still starts:
+// at the latest WATCHDOG_MS after power-on, and in DEMO mode if there is no network.
 
+use core.2d.font;;
 use core.net.ipOverEth;;
 use core.net.ntp;;
+use transit.ui;;
+use pi.hw;;
 
+const SCREEN_W=800;;
+const SCREEN_H=480;;
 const ETH="eth0";;
 const NTP_WAIT_MS=8000;;
+const WATCHDOG_MS=45000;;
+const BG=0x0b2a55;;		// dark blue: clearly not the firmware rainbow
+const WHITE=0xffffff;;
+const GREY=0xa8b8d8;;
+const GREEN=0x4cd964;;
+const AMBER=0xffb81c;;
+const RED=0xff6b6b;;
 
+var Screen;;
+var Big;;
+var Small;;
+var Steps=arrayCreate(5, nil);;
+var ModeNote="";;
 var Started=false;;
+var Led=false;;
+var T0=timeMs();;
+
+fun draw()=
+	if Screen<>nil && !Started then (
+		bitmapErase(Screen, BG);
+		tuiText(Screen, 32, 44, ALIGN_LEFT, "Minimacy is running", Big, WHITE);
+		tuiText(Screen, 32, 88, ALIGN_LEFT, strFormat("MTA board start-up   \$b7   * s*", (timeMs()-T0)/1000, ModeNote), Small, GREY);
+		for s, i of Steps do
+			if s<>nil then let s -> [text, color] in
+				tuiText(Screen, 32, 150+i*52, ALIGN_LEFT, text, Small, color);
+		tuiText(Screen, 32, SCREEN_H-28, ALIGN_LEFT, "Details on the serial port: GPIO 14/15, 115200 baud", Small, GREY);
+		uiUpdate();
+		nil
+	);;
+
+fun step(i, text, color)=
+	echoLn strFormat("> boot: *", text);	// also on the serial port
+	set Steps[i]=[text, color];
+	draw();;
+
+// heartbeat: LED + elapsed time on screen (stops drawing once the board owns the screen)
+fun heartbeat()=
+	set Led=!Led;
+	ledSet(Led);
+	draw();
+	onTimeout(500, #heartbeat);
+	nil;;
 
 fun startBoard()=
 	if !Started then (
+		step(4, "Starting the board... (if this stays, the board failed: see the serial port)", AMBER);
 		set Started=true;
-		echoLn strFormat("> clock: *", fullDate(time()));
-		echoLn "> starting mta.board";
+		echoLn strFormat("> boot: clock is *", fullDate(time()));
 		start("mta.board");
 		nil
 	);;
 
+fun clock()=
+	step(3, "Clock (NTP): asking time.windows.com...", AMBER);
+	ntpRequest(lambda(t)= (
+		if t<>nil then step(3, strFormat("Clock (NTP): *", fullDate(t)), GREEN)
+		else step(3, "Clock (NTP): no answer - the board's clock will be wrong", RED);
+		startBoard()
+	));
+	onTimeout(NTP_WAIT_MS, lambda()= (
+		if !Started then step(3, "Clock (NTP): no answer after 8 s", RED);
+		startBoard()
+	));
+	nil;;
+
 fun network()=
 	let listFind(netList(), lambda(n)= n.nameI==ETH) -> net in
 	if net==nil then (
-		echoLn "> no Ethernet interface found";
+		step(1, "Ethernet: no interface found", RED);
 		startBoard()
 	)
 	else (
-		echoLn "> DHCP...";
-		let netDhcp(net) -> ok in
-		echoLn strFormat("> DHCP result: *, ip: *", ok, strFromIp(net.ipI));
-		echoLn "> NTP...";
-		ntpRequest(lambda(t)= (
-			if t<>nil then echoLn strFormat("> NTP: *", fullDate(t))
-			else echoLn "> NTP: no answer";
-			startBoard()
+		step(1, "Ethernet: interface eth0 is up", GREEN);
+		step(2, "Network (DHCP): asking for an address... (is the cable plugged in?)", AMBER);
+		netUpdateAddr(net, "0.0.0.0", nil, nil, nil);
+		// non-blocking DHCP, so the heartbeat keeps running while we wait
+		dhcpClientStart(net, lambda(ok)= (
+			if ok then (
+				step(2, strFormat("Network (DHCP): address *", strFromIp(net.ipI)), GREEN);
+				clock()
+			)
+			else (
+				step(2, "Network (DHCP): no answer - check the Ethernet cable", RED);
+				startBoard()
+			)
 		));
-		onTimeout(NTP_WAIT_MS, #startBoard);	// don't wait forever for NTP
 		nil
 	);;
 
 fun main()=
-	echoLn "> MTA board - bare-metal boot";
+	echoLn "> boot: MTA board - bare-metal boot";
+	ledInit();
+	set Big=tuiFontLoad("fonts/Helvetica_40_256.png");
+	set Small=tuiFontLoad("fonts/Helvetica_20_256.png");
+	// screen first, so there is something to see even if the network hangs
+	uiStart(0, 0, SCREEN_W, SCREEN_H, UI_NORMAL, "boot");
+	if !screenOk() then (
+		// the 800x480 mode was refused: fall back to a mode every Pi supports
+		echoLn "> boot: 800x480 screen mode refused, trying 640x480";
+		uiStart(0, 0, 640, 480, UI_NORMAL, "boot");
+		set ModeNote="   \$b7   800x480 mode refused, showing 640x480"
+	);
+	set Screen=uiBuffer();
+	let screenSize() -> [w, h] in
+	step(0, strFormat("Screen: * x *", w, h), if ModeNote=="" then GREEN else AMBER);
+	heartbeat();
+	onTimeout(WATCHDOG_MS, #startBoard);	// whatever happens, start the board eventually
+	step(1, "Ethernet: starting...", AMBER);
 	netUp(ETH);
 	onTimeout(500, #network);	// netUp activates the interface asynchronously
 	nil;;

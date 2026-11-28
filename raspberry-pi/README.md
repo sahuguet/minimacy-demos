@@ -13,7 +13,7 @@ There are two ways to run it. Both need a network connection for live data. With
 | Boot time | Seconds | Full Linux boot |
 | Screen | Native 800×480, full screen | Full-screen window |
 
-**Not tested on hardware.** Both setups were assembled and the code compiled on a Mac, but neither has run on a Pi. See *What to watch for* below.
+**Status:** route A has run on a Raspberry Pi 4 (4 GB) with an 800×480 HDMI panel. It boots, draws at 800×480, and runs the board in DEMO mode; it was tested without Ethernet, so **live data on bare metal hasn't been seen yet**. Route B hasn't been run on a Pi.
 
 ## Settings
 
@@ -32,19 +32,32 @@ A15            # stop id from all_stops.json (R16 = Times Sq-42 St)
    sh raspberry-pi/make-sd-card.sh "/Volumes/NO NAME"     # your card's volume name
    ```
    Or run it without an argument and copy the contents of `raspberry-pi/build/sd-card/` to the card root. The root must contain `config.txt`, `minimacyRpi4.img`, `start4.elf`, `boot.mcy`, `mta.board.mcy`, `fonts/` and so on, not a folder containing them.
-3. Eject the card, put it in the Pi, connect the **HDMI panel** and an **Ethernet cable** (optionally a USB keyboard: N/S, Space, T, A, R), and power on.
+3. Eject the card and put it in the Pi. Connect the panel to **HDMI 0**, the micro-HDMI port **next to the USB-C power port**. On HDMI 1 you'll only ever see the firmware's rainbow screen. Connect an **Ethernet cable** for live data (optionally a USB keyboard: N/S, Space, T, A, R), and power on.
 
-**What happens at start-up**
+**What happens at start-up** (about 30 s in all)
 
-- **Screen:** `config.txt` tells the Pi firmware to drive HDMI at 800×480, 60 Hz (`hdmi_group=2`, `hdmi_mode=87`, `hdmi_cvt=800 480 60 6 0 0 0`, DVI timing, no overscan). `minimacyRpi4.img` is rebuilt with an 800×480 screen mode (see `image-build/`), so the board fills the panel pixel for pixel. The stock image would have used 800×600 and squeezed the picture.
-- **Then `boot.mcy`:**
-  1. brings up Ethernet with DHCP;
-  2. sets the clock by NTP, because the Pi has no clock that survives power-off;
-  3. starts the board.
+1. **Rainbow screen** (a few seconds): the Pi firmware is loading. It drives HDMI at 800×480, 60 Hz, as set in `config.txt` (`hdmi_group=2`, `hdmi_mode=87`, `hdmi_cvt=800 480 60 6 0 0 0`, DVI timing, no overscan).
+2. **Dark-blue page "Minimacy is running"** (after about 20 s): `boot.mcy` opens the screen first and lists each start-up step with its result: screen mode, Ethernet, network address (DHCP), clock (NTP). The green LED blinks about once a second while Minimacy runs.
+3. **The board** (about 10 s later; loading and scaling the fonts takes a few seconds). Green LIVE with a network, orange DEMO without.
 
-  If DHCP or NTP fails, the board still starts, in demo mode.
+If Ethernet, DHCP or NTP fails, the board still starts, in demo mode; a watchdog starts it 45 s after power-on at the latest. Without NTP the header clock is wrong, because the Pi's clock starts at 1970 on every power-on.
+
+`minimacyRpi4.img` is the official Minimacy 2.1.6 image with an 800×480 screen mode patched in (see `image-build/`), so the board fills the panel pixel for pixel.
 
 The firmware files (`start4.elf`, `fixup4.dat`, the `.dtb`, Broadcom's licence in `LICENCE.broadcom`) come unmodified from the Minimacy 2.1.6 release.
+
+### Serial console (for diagnosing)
+
+On bare metal, Minimacy's text output (start-up log, compiler errors, `echoLn`) goes **only** to the serial port, never to the screen. A USB-to-TTL serial cable (3.3 V logic) shows it:
+
+| Cable wire | Pi header pin |
+|---|---|
+| GND (black) | 6 |
+| RX (white): receives what the Pi sends | 8 (GPIO 14, TXD) |
+| TX (green): sends to the Pi | 10 (GPIO 15, RXD) |
+| 5 V (red) | **not connected** (the Pi has its own power supply) |
+
+Pin 1 is at the SD-card end of the header, on the row toward the middle of the board; pins 6, 8 and 10 are on the outer row. Settings: **115200 baud, 8N1**. On a Mac, the cable appears as `/dev/cu.usbserial-…`; `python3 raspberry-pi/serial-log.py /dev/cu.usbserial-0001 pi.log` records it with timestamps (or use `screen /dev/cu.usbserial-0001 115200`).
 
 ## B. Raspberry Pi OS
 
@@ -69,11 +82,10 @@ video=HDMI-A-1:800x480M@60D
 
 ## What to watch for
 
-- **Bare-metal networking is the least certain part.** Minimacy has DHCP, DNS, TCP and TLS written in Minimacy itself, but no system file brings them up automatically. `boot.mcy` calls `netUp`/`netDhcp` itself, and I couldn't run that here. The console messages on screen during boot say which step failed:
-  - if the header clock reads around midnight on Jan 1 1970, NTP didn't answer;
-  - if the tag says DEMO, the HTTPS fetch failed.
+- **Only a rainbow screen:** the panel is on HDMI 1; move it to HDMI 0. (If the green LED isn't blinking either, Minimacy isn't starting: check the serial console.)
+- **Bare-metal networking hasn't run with a cable yet.** Minimacy has DHCP, DNS, TCP and TLS written in Minimacy itself, but no system file brings them up automatically; `boot.mcy` does it. The blue start-up page shows which step failed, and the serial console gives the details. Without Ethernet, the log says `Eth: not connected` and the start-up page "Ethernet: no interface found".
 - **NTP server:** Minimacy's NTP client uses a fixed IP address (time.windows.com, `20.101.57.9`). Networks that block outgoing NTP (UDP port 123) will leave the clock wrong.
-- **The rebuilt image** is compiled from the 2.1.6 sources with a different compiler than the official build, plus the one-line mode change. If it misbehaves where the stock image works, try the stock image from the 2.1.6 release; the picture will be squeezed, but it isolates the cause.
+- **Slow start:** the firmware leaves the ARM cores at 600 MHz (of 1.5 GHz), so compiling and the font scaling take a few seconds each.
 - **HDMI panel quirks:** if the panel stays black, remove the `hdmi_drive=1` line from `config.txt` (some panels want HDMI rather than DVI timing). If the picture is shifted or cut, check the panel's documentation for its exact `hdmi_cvt` line.
 - **Autostart on Raspberry Pi OS:** recent versions use the labwc (Wayland) desktop. The board runs through XWayland, and `~/.config/autostart` entries are normally honoured there, but check after the first reboot.
 - **Pi 5:** route A won't work (the image targets the Pi 4's hardware). Route B should, since it's a plain Linux build.

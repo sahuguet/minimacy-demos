@@ -1,0 +1,13 @@
+// pi.hw - the few Raspberry Pi 4 hardware calls used by boot.mcy (bare metal only:
+// these natives and drivers don't exist on desktop VMs)
+
+use driver.rpi4.gpio;;
+
+const LED=42;;		// green ACT LED on the Pi 4
+
+fun ledInit()= gpioSetDir(true, gpioInit(LED)); nil;;
+fun ledSet(on)= gpioPut(on, LED); nil;;
+
+// true when the firmware accepted the screen mode requested by uiStart
+fun screenOk()= graphicW()<>nil;;
+fun screenSize()= [graphicW(), graphicH()];;

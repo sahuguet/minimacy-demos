@@ -15,6 +15,8 @@ max_framebuffers=2
 
 [all]
 # --- 800x480 HDMI panel ---
+# Plug the panel into HDMI 0, the micro-HDMI port next to the USB-C power port.
+# Minimacy's picture goes to HDMI 0; on HDMI 1 you only see the firmware's rainbow screen.
 # Send HDMI even if the panel is slow to announce itself at power-on
 hdmi_force_hotplug=1
 # Custom mode: 800x480 at 60 Hz (group 2 = DMT, mode 87 = the hdmi_cvt line below)
