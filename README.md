@@ -41,6 +41,7 @@ Departures for an airport (LaGuardia by default) as a grid of flight cards, mode
 
 **Features**
 - a "departs in" dial on every card;
+- airline logos, plus terminal and gate (fetched per flight); `--terminal B` turns it into a single-terminal board;
 - time-change and delay notices;
 - GO TO GATE (30 min or less) and RELAX advice, plus departed and cancelled cards;
 - eight cards per page, rotating every 8 s;

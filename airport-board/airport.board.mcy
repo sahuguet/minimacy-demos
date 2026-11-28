@@ -14,12 +14,19 @@
 //   --page N      with --png: render page N (0-based)
 //   --offline     don't use the network: demo mode with the bundled sample
 //   --fullscreen  borderless window covering the screen (use when the screen is 800 x 480)
+//   --terminal T  only flights departing from terminal T (e.g. B); flights whose terminal
+//                 isn't known yet are kept. Default: all terminals
 //
 // The same options can be written in airport.conf next to this file.
 // keys: SPACE next page, R refresh now, Q or ESC quit
 //
 // Data: https://www.avionio.com/widget/en/<airport>/departures (HTML, 3 pages per refresh),
 // parsed with core.util.xml like the original example. Codeshare duplicates are dropped.
+// Terminal and gate: avionio's page for each flight (https://www.avionio.com/en/flight/b6-1199),
+// fetched in the background for flights in the next 2 hours and the ones on screen, one request
+// at a time; gates usually appear a few hours before departure ("GATE TBA" until then).
+// Airline logos: https://pics.avs.io (square, 64 px), else https://images.kiwi.com, fetched once
+// per airline at run time (nothing is stored in the repository); a code badge until they arrive.
 // Network states, shown by the tag in the status bar:
 //   LIVE (green)              real data, refreshed every 60 s
 //   DEMO (orange)             no network and no recent real data: example flights from sample/
@@ -38,6 +45,9 @@ use transit.ui;;
 const AVIONIO="https://www.avionio.com/widget/en/";;
 const DEFAULT_AIRPORT="LGA";;
 const NB_PAGES_FETCH=3;;
+const FLIGHT_URL="https://www.avionio.com/en/flight/";;
+const LOGO_SOURCES="https://pics.avs.io/al_square/64/64/*.png"::"https://images.kiwi.com/airlines/64x64/*.png"::nil;;
+const LOGO_SIZE=18;;
 
 //---------------- layout: 800 x 480 panel (7")
 const SCREEN_W=800;;
@@ -92,6 +102,11 @@ const KEEP_DEPARTED_S=300;;		// show departed flights for 5 more minutes
 const KEEP_DUE_S=600;;			// flights past due but not departed: "NOW" for 10 minutes
 const KEEP_CANCELLED_S=600;;
 const STALE_S=300;;
+const DETAILS_AHEAD_S=7200;;		// fetch terminal/gate for flights in the next 2 hours (and those on screen)
+const DETAILS_REFRESH_S=900;;		// re-check a known gate every 15 minutes
+const DETAILS_RETRY_S=600;;		// gate not assigned yet: try again in 10 minutes
+const TASK_GAP_MS=300;;			// pause between background requests (be polite to the servers)
+const SNAPSHOT_WAIT_MS=40000;;		// --png: wait at most this long for gates and logos
 
 //---------------- data model
 const ST_SCHEDULED=0;;
@@ -119,6 +134,11 @@ var Screen;;
 var Snapshot;;
 var Offline=false;;
 var Fullscreen=false;;
+var Terminal;;			// --terminal filter, nil = all
+var Details=hashmapCreate(8);;	// "<flight>/<sched>" -> [terminal, gate, fetched at]
+var Logos=hashmapCreate(6);;	// airline code -> Bitmap
+var LogoTried=hashmapCreate(6);;
+var Shown;;			// flights currently on screen
 
 var FontHead;;
 var FontTime;;
@@ -287,15 +307,158 @@ fun fetchPage(i, acc, name)=
 fun refresh()=
 	if Offline then onFetchFailed() else fetchPage(0, nil, nil);;
 
+//---------------- background requests: terminal/gate and airline logos
+// A simple queue: one request at a time, TASK_GAP_MS apart. A task is fun(done) and must call done.
+var Tasks=fifoCreate();;
+var TaskBusy=false;;
+var Queued=hashmapCreate(8);;
+
+fun runTasks()=
+	if !TaskBusy then
+	let fifoOut(Tasks) -> task in
+	if task<>nil then (
+		set TaskBusy=true;
+		call task(lambda()= (set TaskBusy=false; onTimeout(TASK_GAP_MS, #runTasks); true));
+		nil
+	);
+	nil;;
+
+fun addTask(key, task)=
+	if hashmapGet(Queued, key)==nil then (
+		hashmapSet(Queued, key, true);
+		// tasks and their 'done' callbacks return true: a global fifo needs a fully known type
+		fifoIn(Tasks, lambda(done)= (hashmapSet(Queued, key, nil); call task(done); true));
+		runTasks();
+		nil
+	);
+	nil;;
+
+fun tasksIdle()= !TaskBusy && nil==fifoNext(Tasks);;
+
+// GET with up to 'redirects' redirections; cb receives the body, or nil on any failure
+fun fetchUrl(url, redirects, cb)=
+	let httpCreate(nil, url, "HTTP/1.0") -> h in
+	(
+		httpSetTimeout(h, 10000);
+		httpSend(h, lambda(code, data)=
+			if (code==301 || code==302 || code==303 || code==307 || code==308) && redirects>0 then (
+				let httpGetHeader(h, "location") -> loc in
+				if loc<>nil then fetchUrl(loc, redirects-1, cb) else (call cb(nil); nil)
+			)
+			else (call cb(if code==200 then data else nil); nil)
+		);
+		nil
+	);;
+
+fun detailKey(f)= strFormat("*/*", f.numberFl, f.schedFl);;
+fun flightUrl(f)= strFormat("**-*", FLIGHT_URL, strLowercase(f.codeFl), strSlice(f.numberFl, 2, nil));;
+
+// the departure side of a flight page: <div class="card-section card-footer">, then
+// <p class="h1 no-margin">B</p><p>Terminal</p> ... <p class="h1 no-margin">58</p><p>Gate</p>
+fun _footerValue(page, i)=
+	let strPos(page, "no-margin\">", i) -> a in
+	if a==nil then [nil, i]
+	else
+	let a+11 -> start in
+	let strCharPos(page, '<', start) -> stop in
+	let strTrim(strSlice(page, start, stop-start)) -> v in
+	[if v=="--" || strEmpty(v) then nil else v, stop];;
+
+// The page is looked up by flight number only: make sure it describes this departure
+// (its "Scheduled" block shows the same time and day) before trusting its gate.
+fun _pageMatches(page, f, footer)=
+	let strPos(page, "<p>Scheduled</p>", 0) -> k in
+	if k==nil || k>footer then false
+	else
+	let _footerValue(page, k) -> [hhmm, j] in
+	let strPos(page, "<p>", j) -> d in
+	let if d==nil then nil else strTrim(strSlice(page, d+3, strCharPos(page, '<', d+3)-d-3)) -> day in
+	let date(f.schedFl) -> [_, month, dd, _, h, m, _] in
+	hhmm==strFormat("*:*", intPad0(2, h), intPad0(2, m)) &&
+	(day==strFormat("* *", dd, Months[month-1]) || day==strFormat("* *", intPad0(2, dd), Months[month-1]));;
+
+fun parseDetails(page, f)=
+	let strPos(page, "card-footer", 0) -> i in
+	if i==nil || !_pageMatches(page, f, i) then [nil, nil, time()]
+	else
+	let _footerValue(page, i) -> [terminal, j] in
+	let _footerValue(page, j) -> [gate, _] in
+	[terminal, gate, time()];;
+
+fun queueDetails(f)=
+	let detailKey(f) -> key in
+	let hashmapGet(Details, key) -> d in
+	let if d==nil then true else (let d -> [_, gate, at] in time()-at > (if gate==nil then DETAILS_RETRY_S else DETAILS_REFRESH_S)) -> due in
+	if due then addTask(strConcat("d/", key), lambda(done)=
+		fetchUrl(flightUrl(f), 1, lambda(page)= (
+			if page<>nil then (hashmapSet(Details, key, parseDetails(page, f)); nil)
+			else if d==nil then (hashmapSet(Details, key, [nil, nil, time()]); nil);
+			call done();
+			nil
+		))
+	);
+	nil;;
+
+fun logoFrom(big)=
+	let bitmapCreate(LOGO_SIZE, LOGO_SIZE, 0) -> small in
+	(
+		bitmapResize(small, big, true);
+		bitmapCorners(small, 4, 0);
+		small
+	);;
+
+fun fetchLogo(code, sources, done)=
+	if sources==nil then (call done(); nil)
+	else fetchUrl(strFormat(head(sources), code), 1, lambda(data)=
+		let if data<>nil then bitmapFromPng(data) -> big in
+		if big==nil then fetchLogo(code, tail(sources), done)
+		else (hashmapSet(Logos, code, logoFrom(big)); call done(); nil)
+	);;
+
+fun queueLogo(code)=
+	if hashmapGet(LogoTried, code)==nil then (
+		hashmapSet(LogoTried, code, true);
+		addTask(strConcat("l/", code), lambda(done)= fetchLogo(code, LOGO_SOURCES, done));
+		nil
+	);
+	nil;;
+
+// after each refresh: logos for every airline seen, then terminal/gate for the flights that matter
+fun queueBackground(shown)=
+	if !Demo then
+	let nowLocal() -> now in
+	(
+		for f in Flights do queueLogo(f.codeFl);
+		for f in Flights do
+			if f.stateFl<>ST_DEPARTED && f.stateFl<>ST_CANCELLED &&
+				(effective(f)<=now+DETAILS_AHEAD_S || listContains(shown, f)) then queueDetails(f);
+		nil
+	);
+	nil;;
+
+// [terminal, gate] of a flight, nil when unknown. Demo mode: made-up Terminal B gates.
+fun gateOf(f)=
+	if Demo then (
+		let 0 -> h in (
+			for i=0;i<strLength(f.numberFl) do set h=h*31+strGet(f.numberFl, i);
+			["B", strFromInt(20+(h&0xffff)%40)]
+		)
+	)
+	else let hashmapGet(Details, detailKey(f)) -> d in
+	if d==nil then [nil, nil] else let d -> [t, g, _] in [t, g];;
+
 //---------------- choosing what to show
 fun effective(f)= f.etaFl+Shift;;
 fun minutesLeft(f, now)= let effective(f)-now -> s in if s>=0 then s/60 else -((59-s)/60);;
 
+fun terminalOk(f)= Terminal==nil || (let gateOf(f) -> [t, _] in t==nil || t==Terminal);;
+
 fun visibleFlights(now)=
 	listFilter(Flights, lambda(f)=
+		terminalOk(f) && (
 		if f.stateFl==ST_DEPARTED then effective(f)>now-KEEP_DEPARTED_S
 		else if f.stateFl==ST_CANCELLED then f.schedFl+Shift>now-KEEP_CANCELLED_S
-		else effective(f)>now-KEEP_DUE_S);;
+		else effective(f)>now-KEEP_DUE_S));;
 
 fun take(l, n)= if l<>nil && n>0 then head(l)::take(tail(l), n-1);;
 fun skip(l, n)= if n<=0 then l else skip(tail(l), n-1);;
@@ -330,6 +493,8 @@ fun drawHeader(bmp, now)=
 	bitmapBlit(bmp, MARGIN, 6, tuiShape(48, 40, PLANE, INK), 0, 0, nil, nil, BLEND_ALPHA);
 	bitmapFillRectangle(bmp, MARGIN+2, 42, 40, 3, INK, nil);
 	tuiText(bmp, MARGIN+62, HEADER_H/2, ALIGN_LEFT, "Departures", FontHead, INK);
+	if Terminal<>nil then
+		tuiText(bmp, MARGIN+76+tuiTextWidth(FontHead, "Departures"), HEADER_H/2, ALIGN_LEFT, strFormat("Terminal *", Terminal), FontTime, INK);
 	tuiText(bmp, SCREEN_W-MARGIN, HEADER_H/2, ALIGN_RIGHT, clockText(now), FontTime, INK);
 	nil;;
 
@@ -399,18 +564,27 @@ fun drawCard(bmp, x, y, f, now)=
 		drawDial(bmp, x+CARD_W-36, y+44, f, mins, color);
 		// airline band: code badge, short name, flight number
 		bitmapFillRectangle(bmp, x+6, y+74, CARD_W-12, 22, BAND, nil);
-		let codeColor(f.codeFl) -> cc in
-		tuiBullet(bmp, x+21, y+85, 18, f.codeFl, cc, FontTiny);
+		let hashmapGet(Logos, f.codeFl) -> logo in
+		if logo<>nil then (bitmapBlit(bmp, x+12, y+85-LOGO_SIZE/2, logo, 0, 0, nil, nil, BLEND_ALPHA); nil)
+		else (tuiBullet(bmp, x+21, y+85, 18, f.codeFl, codeColor(f.codeFl), FontTiny); nil);
 		let strSlice(f.numberFl, 2, nil) -> num in
 		let tuiTextWidth(FontTiny, num) -> wNum in
 		(
 			tuiText(bmp, x+35, y+85, ALIGN_LEFT, tuiFit(FontSmall, f.airlineFl, CARD_W-58-wNum), FontSmall, INK);
 			tuiText(bmp, x+CARD_W-13, y+85, ALIGN_RIGHT, num, FontTiny, MUTED)
 		);
-		// destination and its airport code
-		tuiText(bmp, x+CARD_W/2, y+108, ALIGN_CENTER, tuiFit(FontDest, f.destFl, CARD_W-24), FontDest, INK);
-		let tuiTextWidth(FontTiny, f.iataFl)+18 -> wBadge in
-		tuiPill(bmp, x+CARD_W/2-wBadge/2, y+125, 18, f.iataFl, FontTiny, BADGE, INK);
+		// destination with its airport code, then the gate
+		let strFormat(" (*)", f.iataFl) -> code in
+		let tuiFit(FontDest, f.destFl, CARD_W-24-tuiTextWidth(FontDest, code)) -> city in
+		tuiText(bmp, x+CARD_W/2, y+108, ALIGN_CENTER, strConcat(city, code), FontDest, INK);
+		let gateOf(f) -> [terminal, gate] in
+		let
+			if gate==nil then ["GATE TBA", TRACK, MUTED]
+			else if Terminal==nil && terminal<>nil then [strFormat("TERMINAL *  \$b7  GATE *", terminal, gate), BADGE, INK]
+			else [strFormat("GATE *", gate), BADGE, INK]
+		-> [label, bg, fg] in
+		let tuiTextWidth(FontTiny, label)+18 -> wBadge in
+		tuiPill(bmp, x+CARD_W/2-wBadge/2, y+125, 18, label, FontTiny, bg, fg);
 		// advice
 		tuiText(bmp, x+CARD_W/2, y+CARD_H-17, ALIGN_CENTER, footer, FontDest, WHITE);
 		nil
@@ -451,23 +625,32 @@ fun render()=
 			tuiText(Screen, SCREEN_W/2, GRID_Y+CARD_H, ALIGN_CENTER, "No departures to show", FontTime, SUBTITLE);
 		drawStatus(Screen);
 		if Snapshot==nil then uiUpdate();
+		set Shown=take(skip(flights, Page*CARDS), CARDS);
 		nil
 	);;
 
 //---------------- loops
 var SnapshotPage=0;;
 
+fun saveSnapshot()=
+	render();
+	save(pngFromBitmap(Screen, false), Snapshot);
+	echoLn strFormat("> saved *", Snapshot);
+	exit();
+	nil;;
+
+// --png: wait until the background requests (gates, logos) are done, or SNAPSHOT_WAIT_MS
+fun snapshotWait(deadline)=
+	if tasksIdle() || timeMs()>deadline then saveSnapshot()
+	else (onTimeout(500, lambda()= snapshotWait(deadline)); nil);;
+
 fun dataReady()=
 	set Started=true;
-	if Snapshot<>nil then (
-		set Page=SnapshotPage;
-		render();
-		save(pngFromBitmap(Screen, false), Snapshot);
-		echoLn strFormat("> saved *", Snapshot);
-		exit();
-		nil
-	)
-	else (render(); nil);;
+	if Snapshot<>nil then set Page=SnapshotPage;
+	render();
+	queueBackground(Shown);
+	if Snapshot<>nil then snapshotWait(timeMs()+SNAPSHOT_WAIT_MS);
+	nil;;
 
 fun clockLoop()= render(); onTimeout(1000, #clockLoop); nil;;
 fun pageLoop()= set Page=Page+1; render(); onTimeout(PAGE_MS, #pageLoop); nil;;
@@ -510,6 +693,11 @@ fun parseArgs(l)=
 	)
 	else if head(l)=="--offline" then (set Offline=true; parseArgs(tail(l)))
 	else if head(l)=="--fullscreen" then (set Fullscreen=true; parseArgs(tail(l)))
+	else if head(l)=="--terminal" then (
+		let strUppercase(head(tail(l))) -> t in
+		set Terminal=if t=="ALL" then nil else t;
+		parseArgs(tail(tail(l)))
+	)
 	else (set Airport=strUppercase(head(l)); parseArgs(tail(l)));;
 
 fun main()=
