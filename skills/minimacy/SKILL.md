@@ -99,7 +99,7 @@ Read `references/graphics-fonts.md` before drawing anything non-trivial. The sho
 
 ## Bare metal (Raspberry Pi 4, RP2350, UEFI)
 
-Read `references/raspberry-pi-baremetal.md` before packaging for a Pi. Key facts: the image boots `rom/baremetal/baremetal.rpi4.boot.mcy`, mounts the SD card (its files override built-ins) and runs `start("boot")`; **all text output goes to the serial port only** (GPIO 14/15, 115200) — the screen shows the firmware rainbow until your code draws, so draw a status page first and blink the LED (GPIO 42); **the picture appears on HDMI 0** only; **networking and the clock are not set up for you** (call `netUp`/`netDhcp`, then NTP — `time()` starts at 0; Ethernet only); screen sizes come from a hard-coded table you can patch in the official image (no recompiling needed).
+Read `references/raspberry-pi-baremetal.md` before packaging for a Pi, and `references/serial-debugging.md` as soon as a Pi shows nothing or misbehaves: wiring a USB serial cable (with a pinout diagram in `assets/`), recording the log with `scripts/serial-log.py`, reading a boot log, and loading code over the cable. Key facts: the image boots `rom/baremetal/baremetal.rpi4.boot.mcy`, mounts the SD card (its files override built-ins) and runs `start("boot")`; **all text output goes to the serial port only** (GPIO 14/15, 115200) — the screen shows the firmware rainbow until your code draws, so draw a status page first and blink the LED (GPIO 42); **the picture appears on HDMI 0** only; **networking and the clock are not set up for you** (call `netUp`/`netDhcp`, then NTP — `time()` starts at 0; Ethernet only); screen sizes come from a hard-coded table you can patch in the official image (no recompiling needed).
 
 ## When the task is a UI/signage app
 

@@ -57,7 +57,7 @@ On bare metal, Minimacy's text output (start-up log, compiler errors, `echoLn`) 
 | TX (green): sends to the Pi | 10 (GPIO 15, RXD) |
 | 5 V (red) | **not connected** (the Pi has its own power supply) |
 
-Pin 1 is at the SD-card end of the header, on the row toward the middle of the board; pins 6, 8 and 10 are on the outer row. Settings: **115200 baud, 8N1**. On a Mac, the cable appears as `/dev/cu.usbserial-…`; `python3 raspberry-pi/serial-log.py /dev/cu.usbserial-0001 pi.log` records it with timestamps (or use `screen /dev/cu.usbserial-0001 115200`).
+Pin 1 is at the SD-card end of the header, on the row toward the middle of the board; pins 6, 8 and 10 are on the outer row. Diagram: [official GPIO pinout](https://www.raspberrypi.com/documentation/computers/images/GPIO-Pinout-Diagram-2.png); more on serial debugging in [`skills/minimacy/references/serial-debugging.md`](../skills/minimacy/references/serial-debugging.md). Settings: **115200 baud, 8N1**. On a Mac, the cable appears as `/dev/cu.usbserial-…`; `python3 raspberry-pi/serial-log.py /dev/cu.usbserial-0001 pi.log` records it with timestamps (or use `screen /dev/cu.usbserial-0001 115200`).
 
 ## B. Raspberry Pi OS
 

@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Read a serial port at 115200 8N1 and append timestamped lines to a log file.
-usage: serial_log.py DEVICE LOGFILE [SECONDS]"""
+usage: serial-log.py DEVICE LOGFILE [SECONDS]   (default 600 s)
+example: serial-log.py /dev/cu.usbserial-0001 pi-serial.log 900"""
 import os, sys, termios, time, select
 
+if len(sys.argv) < 3:
+    sys.exit(__doc__.strip())
 dev, logpath = sys.argv[1], sys.argv[2]
 duration = float(sys.argv[3]) if len(sys.argv) > 3 else 600
 
