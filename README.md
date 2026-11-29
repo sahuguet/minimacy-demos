@@ -27,6 +27,7 @@ A NYC-subway countdown board for an 800×480 display. It shows real-time departu
 | [`mta-board/`](mta-board/) | The app (`mta.board.mcy`) and `transit.ui`, a small widget library for transit displays: themes, fonts and font scaling, text fitting, route bullets, status tags, scrolling ticker |
 | [`airport-board/`](airport-board/) | The airport board (`airport.board.mcy`) with its copy of `transit.ui` |
 | [`strip-board/`](strip-board/) | The subway strip map (`strip.board.mcy`) with its copy of `transit.ui` |
+| [`movie-player/`](movie-player/) | The movie player (`movie.player.mcy`), the converter (`make-movie.py`) and `get-bbb.sh` |
 | [`raspberry-pi/`](raspberry-pi/) | Running the boards on a Raspberry Pi 4; one SD card carries all three, and `app.conf` picks which starts (ready-made SD card zip under [Releases](https://github.com/sahuguet/minimacy-demos/releases/latest)): a bare-metal SD card (Minimacy only, no Linux), or Raspberry Pi OS. Includes a rebuilt Minimacy image with an 800×480 screen mode and the patch for it. |
 | [`NOTES.md`](NOTES.md) | What Minimacy's graphics and fonts can and can't do, how to design a transit UI library around that, porting notes, and size/memory measurements |
 | [`skills/minimacy/`](skills/minimacy/) | A [Claude skill](https://docs.claude.com/en/docs/claude-code/skills) with practical knowledge of Minimacy, so Claude can work with the language and its tools reliably |
@@ -61,6 +62,16 @@ An in-car "strip map" like the screens of NYC's newest subway cars. It follows a
 | Live: a southbound A train running express from 181 St | Demo mode: about to reach 42 St-Port Authority |
 
 Code in [`strip-board/`](strip-board/).
+
+## Movie player
+
+Plays a movie with sound (one minute of Big Buck Bunny, © Blender Foundation, CC BY 3.0) in Minimacy, which has no video codec. A desktop script converts the film into GIF delta frames, where unchanged pixels are transparent, plus raw PCM sound. Minimacy decodes GIF with native code, so playback runs at about 19 ms per frame on a Mac, and the sound is the clock.
+
+| | |
+|---|---|
+| ![movie](screenshots/movie-player-1.png) | ![movie](screenshots/movie-player-2.png) |
+
+Code in [`movie-player/`](movie-player/); run `movie-player/get-bbb.sh` first to make the movie file.
 
 ## Quick start (macOS)
 

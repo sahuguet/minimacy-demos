@@ -1,0 +1,310 @@
+// movie.player - plays a movie with sound in Minimacy
+//
+// Minimacy has no video codec, so movies are converted on a desktop by make-movie.py into a
+// simple .mmov file: one GIF image per frame (only what changed, unchanged pixels transparent)
+// and the sound as raw 16-bit stereo PCM. Minimacy decodes GIF with native LZW, and its audio
+// plays raw PCM, so playing needs nothing more than core.2d.gif and soundPlayStereo16.
+//
+// usage:
+//   <minimacy>/bin/minimacyMacX11 -s movie-player/movie.player.mcy [MOVIE.mmov] [options]
+//
+//   MOVIE         default media/bbb.mmov (made by get-bbb.sh)
+//   --native      show the movie at its own size instead of scaling it to the screen width
+//   --png FILE    headless: render the frame at --at seconds into FILE and exit
+//   --at S        with --png: time of the frame, in seconds (default 10)
+//   --bench       headless: decode every frame as fast as possible and report the speed
+//   --fullscreen  borderless window covering the screen (when the screen is 800 x 480)
+//
+// keys: SPACE pause/play, LEFT/RIGHT seek 10 s, M mute, I statistics, Q or ESC quit
+//
+// Sync: the sound is the clock. The picture shows the frame due at the current time; if
+// decoding falls behind by more than a key-frame interval, it jumps to the next key frame
+// (deltas can't be skipped one by one), so sound and picture never drift apart.
+
+use core.2d.font;;
+use core.2d.gif;;
+use core.2d.png;;
+use core.2d.png.maker;;
+use transit.ui;;
+
+const DEFAULT_MOVIE="media/bbb.mmov";;
+const SCREEN_W=800;;
+const SCREEN_H=480;;
+const BAR_H=30;;				// controls under the picture
+const VIDEO_H=SCREEN_H-BAR_H;;
+const TICK_MS=8;;
+const MAX_CATCHUP=4;;				// frames decoded per tick at most
+const SEEK_MS=10000;;
+const BYTES_PER_SAMPLE=4;;			// 16-bit stereo
+const KEY_COLOR=0xff00ff;;			// "unchanged" pixels of delta frames (see make-movie.py)
+
+const BG=0x000000;;
+const BAR_BG=0x101218;;
+const WHITE=0xffffff;;
+const GREY=0x8a90a0;;
+const ACCENT=0xf2a33a;;
+const TRACK=0x3a3f50;;
+
+// a .mmov file, see make-movie.py
+struct Movie=[dataMv, wMv, hMv, fps100Mv, nMv, rateMv, audioOffMv, audioLenMv, titleMv, tableMv, keyEveryMv];;
+
+var Mv;;
+var Audio;;				// the PCM samples (a slice of the file)
+var Canvas;;				// the current picture, at the movie's size
+var Display;;				// scaled picture
+var DispX;;
+var DispY;;
+var Cur=-1;;				// index of the frame in Canvas
+var Playing=false;;
+var T0;;				// timeMs() at which the movie time was 0
+var PosMs=0;;				// position when paused
+var Volume=1.0;;
+var ShowInfo=false;;
+var DecodeMs=0;;			// last frame's decoding time
+var Dropped=0;;				// frames skipped by jumping to a key frame
+var Shown=0;;
+var ShownT0;;
+var Screen;;
+var Snapshot;;
+var SnapshotAt=10;;
+var Bench=false;;
+var Native=false;;
+var Fullscreen=false;;
+var MoviePath=DEFAULT_MOVIE;;
+
+var FontTitle;;
+var FontSmall;;
+
+//---------------- reading a .mmov
+fun _u16(s, i)= strRead16Lsb(s, i);;
+fun _u32(s, i)= strRead32Lsb(s, i);;
+
+fun loadMovie(path)=
+	let load(path) -> data in
+	if data<>nil && strLength(data)>40 && strLeft(data, 4)=="MMOV" then
+	let _u32(data, 12) -> n in
+	let arrayInit(n, lambda(i)=
+		let 40+16*i -> e in
+		{_u32(data, e), _u32(data, e+4), _u16(data, e+8), _u16(data, e+10), strGet(data, e+12)}
+	) -> table in
+	let 1 -> keyEvery in
+	(
+		for i=1;i<n do if table[i][4]==1 && keyEvery==1 then set keyEvery=i;
+		[
+			dataMv=data, wMv=_u16(data, 6), hMv=_u16(data, 8), fps100Mv=_u16(data, 10), nMv=n,
+			rateMv=_u32(data, 16), audioOffMv=_u32(data, 24), audioLenMv=_u32(data, 28),
+			titleMv=tuiLatin(strSlice(data, _u32(data, 32), _u32(data, 36))),
+			tableMv=table, keyEveryMv=keyEvery
+		]
+	);;
+
+fun frameAt(ms)= (ms*Mv.fps100Mv)/100000;;		// frame due at movie time ms
+fun msOfFrame(i)= (i*100000)/Mv.fps100Mv;;
+fun durationMs()= msOfFrame(Mv.nMv);;
+
+// decode frame i over the canvas (deltas keep the pixels they leave transparent)
+fun decodeFrame(i)=
+	let Mv.tableMv[i] -> e in
+	let timeMs() -> t0 in
+	let bitmapFromGif(strSlice(Mv.dataMv, e[0], e[1])) -> patch in
+	(
+		if patch<>nil then (
+			if e[4]==1 then bitmapBlit(Canvas, e[2], e[3], patch, 0, 0, nil, nil, nil)
+			else (
+				// bitmapFromGif paints transparent pixels with the (opaque) background colour: the
+				// converter made it KEY_COLOR, which becomes transparent again here (native code)
+				bitmapMakeColorTransparent(patch, KEY_COLOR);
+				bitmapBlit(Canvas, e[2], e[3], patch, 0, 0, nil, nil, BLEND_ALPHA)
+			);
+			nil
+		);
+		set Cur=i;
+		set DecodeMs=timeMs()-t0;
+		nil
+	);;
+
+fun lastKeyAtOrBefore(i)= if i<=0 || Mv.tableMv[i][4]==1 then max(0, i) else lastKeyAtOrBefore(i-1);;
+
+// bring the canvas to frame 'target': continue from Cur if close, else restart from a key frame
+fun reach(target, maxSteps)=
+	let max(0, min(Mv.nMv-1, target)) -> target in
+	(
+		if target<Cur || target-Cur>Mv.keyEveryMv then (
+			let lastKeyAtOrBefore(target) -> k in (
+				if Cur>=0 && k>Cur then set Dropped=Dropped+(k-Cur-1);
+				set Cur=k-1
+			)
+		);
+		let 0 -> steps in
+		while Cur<target && steps<maxSteps do (decodeFrame(Cur+1); set steps=steps+1);
+		nil
+	);;
+
+//---------------- sound
+fun startSound(ms)=
+	audioStop();
+	if Audio<>nil && Volume>.0.0 then
+		let ((ms*Mv.rateMv)/1000)*BYTES_PER_SAMPLE -> offset in
+		if offset<strLength(Audio) then soundPlayStereo16(Audio, offset, Volume);
+	nil;;
+
+//---------------- drawing
+fun clock(ms)= let ms/1000 -> s in strFormat("*:*", s/60, intPad0(2, s%60));;
+
+fun drawBar(bmp)=
+	let VIDEO_H -> y in
+	let y+BAR_H/2 -> cy in
+	let if Playing then timeMs()-T0 else PosMs -> pos in
+	let durationMs() -> dur in
+	let 56 -> x0 in
+	let SCREEN_W-118 -> x1 in
+	(
+		bitmapFillRectangle(bmp, 0, y, SCREEN_W, BAR_H, BAR_BG, nil);
+		// play / pause symbol
+		if Playing then (
+			bitmapFillRectangle(bmp, 18, cy-7, 5, 14, WHITE, nil);
+			bitmapFillRectangle(bmp, 27, cy-7, 5, 14, WHITE, nil)
+		)
+		else bitmapBlit(bmp, 18, cy-8, tuiShape(16, 16, [0, 0]::[56, 32]::[0, 64]::nil, WHITE), 0, 0, nil, nil, BLEND_ALPHA);
+		// progress
+		bitmapFillRectangle(bmp, x0, cy-2, x1-x0, 4, TRACK, nil);
+		bitmapFillRectangle(bmp, x0, cy-2, ((x1-x0)*min(pos, dur))/max(1, dur), 4, ACCENT, nil);
+		tuiText(bmp, SCREEN_W-14, cy, ALIGN_RIGHT, strFormat("* / *", clock(pos), clock(dur)), FontSmall, GREY);
+		if Volume==0.0 then tuiText(bmp, x1+8, cy, ALIGN_LEFT, "M", FontSmall, ACCENT);
+		nil
+	);;
+
+fun drawInfo(bmp)=
+	let if ShownT0==nil then 0 else let timeMs()-ShownT0 -> t in if t>0 then (Shown*1000)/t else 0 -> fps in
+	let strFormat("* x *, *.* fps   showing * fps   decode * ms   jumped * frames",
+		Mv.wMv, Mv.hMv, Mv.fps100Mv/100, intPad0(2, Mv.fps100Mv%100), fps, DecodeMs, Dropped) -> s in
+	(
+		bitmapFillRectangle(bmp, 8, 8, tuiTextWidth(FontSmall, s)+16, 26, BAR_BG, nil);
+		tuiText(bmp, 16, 21, ALIGN_LEFT, s, FontSmall, WHITE);
+		nil
+	);;
+
+fun render()=
+	if Display<>nil then (
+		bitmapResize(Display, Canvas, true);
+		bitmapBlit(Screen, DispX, DispY, Display, 0, 0, nil, nil, nil)
+	)
+	else bitmapBlit(Screen, DispX, DispY, Canvas, 0, 0, nil, nil, nil);
+	// title over the picture for the first seconds
+	let if Playing then timeMs()-T0 else PosMs -> pos in
+	if pos<4000 && !strEmpty(Mv.titleMv) then
+		tuiText(Screen, SCREEN_W/2, VIDEO_H-34, ALIGN_CENTER, Mv.titleMv, FontTitle, WHITE);
+	if ShowInfo then drawInfo(Screen);
+	drawBar(Screen);
+	if Snapshot==nil && !Bench then uiUpdate();
+	set Shown=Shown+1;
+	nil;;
+
+//---------------- playback
+fun seek(ms)=
+	let max(0, min(durationMs()-1, ms)) -> ms in
+	(
+		reach(frameAt(ms), Mv.keyEveryMv+1);
+		set PosMs=ms;
+		set T0=timeMs()-ms;
+		if Playing then startSound(ms);
+		render()
+	);;
+
+fun play()= set Playing=true; set ShownT0=timeMs(); set Shown=0; seek(PosMs);;
+fun pause()= set PosMs=timeMs()-T0; set Playing=false; audioStop(); render();;
+
+fun tick()=
+	if Playing then (
+		let timeMs()-T0 -> pos in
+		if pos>=durationMs() then (set PosMs=0; set Cur=-1; seek(0); nil)	// loop
+		else let frameAt(pos) -> target in
+		if target<>Cur then (reach(target, MAX_CATCHUP); render())
+	);
+	onTimeout(TICK_MS, #tick);
+	nil;;
+
+fun onKey(code)=
+	if code==32 then (if Playing then pause() else play())
+	else if code==0xff51 || code==',' then seek((if Playing then timeMs()-T0 else PosMs)-SEEK_MS)		// left arrow
+	else if code==0xff53 || code=='.' then seek((if Playing then timeMs()-T0 else PosMs)+SEEK_MS)		// right arrow
+	else if code=='m' || code=='M' then (
+		set Volume=if Volume==0.0 then 1.0 else 0.0;
+		if Playing then startSound(timeMs()-T0);
+		render()
+	)
+	else if code=='i' || code=='I' then (set ShowInfo=!ShowInfo; render())
+	else if code=='q' || code=='Q' || code==27 then (exit(); nil);;
+
+//---------------- headless modes
+fun bench()=
+	let timeMs() -> t0 in
+	let 0 -> worst in
+	(
+		for i=0;i<Mv.nMv do (decodeFrame(i); set worst=max(worst, DecodeMs));
+		let timeMs()-t0 -> t in
+		echoLn strFormat("> decoded * frames in * ms: * ms per frame on average (worst *), * fps possible, movie needs *.* fps",
+			Mv.nMv, t, t/Mv.nMv, worst, if t>0 then (Mv.nMv*1000)/t else 0, Mv.fps100Mv/100, intPad0(2, Mv.fps100Mv%100));
+		let timeMs() -> t1 in (
+			for i=0;i<20 do bitmapResize(Display, Canvas, true);
+			echoLn strFormat("> scaling to * x *: * ms per frame", bitmapW(Display), bitmapH(Display), (timeMs()-t1)/20)
+		)
+	);
+	exit();
+	nil;;
+
+//---------------- main
+fun parseArgs(l)=
+	if l<>nil then
+	if strEmpty(head(l)) then parseArgs(tail(l))
+	else if head(l)=="--png" then (set Snapshot=head(tail(l)); parseArgs(tail(tail(l))))
+	else if head(l)=="--at" then (set SnapshotAt=intFromStr(head(tail(l))); parseArgs(tail(tail(l))))
+	else if head(l)=="--bench" then (set Bench=true; parseArgs(tail(l)))
+	else if head(l)=="--native" then (set Native=true; parseArgs(tail(l)))
+	else if head(l)=="--fullscreen" then (set Fullscreen=true; parseArgs(tail(l)))
+	else (set MoviePath=head(l); parseArgs(tail(l)));;
+
+fun main()=
+	parseArgs(args());
+	set Mv=loadMovie(MoviePath);
+	if Mv==nil then (
+		echoLn strFormat("> cannot read the movie '*': make it with get-bbb.sh or make-movie.py", MoviePath);
+		exit();
+		nil
+	)
+	else (
+		echoLn strFormat("> * : * frames, * x *, *.* fps, * of sound", MoviePath, Mv.nMv, Mv.wMv, Mv.hMv,
+			Mv.fps100Mv/100, intPad0(2, Mv.fps100Mv%100), clock((Mv.audioLenMv/BYTES_PER_SAMPLE*1000)/max(1, Mv.rateMv)));
+		let tuiFontLoad("fonts/Helvetica_40_256.png") -> f40 in (
+			set FontTitle=tuiFontScale(f40, 4, 5);
+			set FontSmall=tuiFontScale(f40, 2, 5)
+		);
+		set Audio=if Mv.audioLenMv>0 then strSlice(Mv.dataMv, Mv.audioOffMv, Mv.audioLenMv);
+		set Canvas=bitmapCreate(Mv.wMv, Mv.hMv, 0xff000000);
+		// fit the picture above the control bar, keeping its proportions
+		if !Native && (Mv.wMv<>SCREEN_W) then (
+			let min(SCREEN_W, (VIDEO_H*Mv.wMv)/Mv.hMv) -> w in
+			let (w*Mv.hMv)/Mv.wMv -> h in
+			(set Display=bitmapCreate(w, h, 0xff000000); set DispX=(SCREEN_W-w)/2; set DispY=(VIDEO_H-h)/2; nil)
+		)
+		else (set DispX=(SCREEN_W-Mv.wMv)/2; set DispY=max(0, (VIDEO_H-Mv.hMv)/2); nil);
+		if Bench then (set Screen=bitmapCreate(SCREEN_W, SCREEN_H, BG); bench())
+		else if Snapshot<>nil then (
+			set Screen=bitmapCreate(SCREEN_W, SCREEN_H, BG);
+			seek(SnapshotAt*1000);
+			save(pngFromBitmap(Screen, false), Snapshot);
+			echoLn strFormat("> saved *", Snapshot);
+			exit();
+			nil
+		)
+		else (
+			uiStart(0, 0, SCREEN_W, SCREEN_H, if Fullscreen then UI_FULLSCREEN else UI_NORMAL, Mv.titleMv);
+			uiOnClose(lambda()= exit());
+			uiOnKeyDown(#onKey);
+			set Screen=uiBuffer();
+			bitmapErase(Screen, BG);
+			play();
+			tick();
+			nil
+		)
+	);;

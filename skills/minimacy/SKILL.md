@@ -93,6 +93,13 @@ Read `references/graphics-fonts.md` before drawing anything non-trivial. The sho
 - Window: `uiStart(x, y, w, h, UI_NORMAL|UI_FULLSCREEN, title)`, draw into `uiBuffer()`, then `uiUpdate()` / `uiUpdateRegion(x, y, w, h)`; events via `uiOnKeyDown(lambda(code)= …)` (code = character), `uiOnClose`.
 - Headless VM: no window — draw into `bitmapCreate(w, h, color)` and `save(pngFromBitmap(bmp, false), "out.png")` (`use core.2d.png.maker`).
 
+## Sound and video
+
+- **Audio:** `soundPlayStereo16(pcm, byteOffset, volume)` plays raw signed 16-bit little-endian stereo at **44100 Hz**; the offset is in bytes and must be a multiple of 4, which makes seeking easy. `audioStop()` stops it; `audioPlaying()` tells whether it's busy. It's present in the macOS and Linux builds (AudioToolbox, ALSA); the bare-metal Pi 4 image has no audio driver.
+- **No video codec.** For movies, decode **GIF**, not JPEG or PNG. On an 800×480 frame (Apple Silicon): GIF about 30 ms, PNG about 140 ms, JPEG about 185 ms, because GIF's LZW is native C. Store frames as GIF deltas with the unchanged pixels transparent, plus key frames. Working player and converter: https://github.com/sahuguet/minimacy-demos/tree/main/movie-player
+- **`bitmapFromGif` paints transparent pixels with the GIF's background colour, fully opaque.** To keep transparency, make the background index the transparent one with a key colour, then call the native `bitmapMakeColorTransparent(bmp, 0xRRGGBB)`. When writing GIFs with Pillow, use `optimize=False`, or it renumbers the palette.
+- **Float comparisons need float operators** (`x>.0.0`, not `x>0.0`); a plain `>` on a Float is a type error.
+
 ## Networking & data
 
 - **The HTTP client does not follow redirects**: a 301/302/303 arrives in the callback as that code with an empty body. Follow it yourself with `httpGetHeader(h, "location")` (keep `h` from `httpCreate`). `bitmapFromPng` decodes downloaded RGBA PNGs fine.
