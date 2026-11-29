@@ -81,9 +81,10 @@ The table is followed by the GIF frames, the title and the audio.
 
 ## Raspberry Pi
 
-Not tried yet. Two things to expect:
+`../raspberry-pi/make-image.sh --app movie` builds a disk image that boots straight into the player. It hasn't run on a Pi yet. What to expect:
 - **No sound on bare metal:** the Minimacy Pi 4 image has no audio driver. Raspberry Pi OS (Linux, ALSA) has one.
-- **Fewer frames per second:** the Pi decodes roughly ten times slower than the Mac and runs at 600 MHz on bare metal, so expect a few fps at 640×360. Convert with smaller frames or fewer of them (`--width 400 --height 225`, `--fps 8`) and measure with `--bench`.
+- **A smaller movie:** the Pi decodes much more slowly than the Mac and runs at 600 MHz on bare metal. The image uses a Pi-sized movie, 400×225 at 8 fps without sound (`--width 400 --height 225 --fps 8 --no-audio`), 9 MB for one minute. It decodes in 10 ms per frame on the Mac and is shown scaled to 800×450.
+- **Statistics on the serial port:** every 10 s the player prints frames shown per second, decode time and frames skipped (GPIO 14/15, 115200 baud). That's how to check the Pi keeps up. If it doesn't, try `--fps 6` or a smaller `--width`.
 
 ## Credits
 

@@ -1,11 +1,32 @@
 # The boards on a Raspberry Pi with an 800×480 HDMI panel
 
-The three demos are laid out for **800×480** and set up for a 7-inch **HDMI** panel at that resolution:
+The demos are laid out for **800×480** and set up for a 7-inch **HDMI** panel at that resolution:
 - the **MTA board** (`../mta-board`);
 - the **airport board** (`../airport-board`);
-- the **subway strip map** (`../strip-board`).
+- the **subway strip map** (`../strip-board`);
+- the **movie player** (`../movie-player`).
 
-One SD card carries all three. The first word of `app.conf` on the card chooses which starts: `mta.board` (default), `airport.board` or `strip.board`.
+One SD card carries all four. The first word of `app.conf` on the card chooses which starts: `mta.board` (default), `airport.board`, `strip.board` or `movie.player`.
+
+## Quickest: flash a disk image
+
+`make-image.sh` (macOS) builds a 128 MB disk image: MBR, one FAT32 partition, the files of `make-sd-card.sh`. Flash it with **Raspberry Pi Imager**:
+1. Choose Device: Raspberry Pi 4.
+2. Operating System → **Use custom** → the `.img` or `.img.zip`.
+3. Choose the card, and write.
+
+balenaEtcher or `dd` work too. The rest of the card stays unused.
+
+```sh
+sh raspberry-pi/make-image.sh --app movie        # -> raspberry-pi/build/minimacy-pi4.img (movie player)
+sh raspberry-pi/make-image.sh --app airport my.img
+```
+
+For the movie player, first make the Pi-sized movie (400×225, 8 fps, no sound: bare metal has no audio driver):
+
+```sh
+python3 movie-player/make-movie.py <video> movie-player/media/bbb-pi.mmov --fps 8 --width 400 --height 225 --no-audio
+```
 
 There are two ways to run it. Both need a network connection for live data. Without one, the board runs in **demo mode**: example departures under an orange DEMO tag, with a notice that the times aren't real. It turns LIVE by itself once the network works.
 

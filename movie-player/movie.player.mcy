@@ -63,6 +63,7 @@ var ShowInfo=false;;
 var DecodeMs=0;;			// last frame's decoding time
 var Dropped=0;;				// frames skipped by jumping to a key frame
 var Shown=0;;
+var LogAt=0;;				// next statistics line on the console (serial port on a bare-metal Pi)
 var ShownT0;;
 var Screen;;
 var Snapshot;;
@@ -219,7 +220,16 @@ fun tick()=
 		let timeMs()-T0 -> pos in
 		if pos>=durationMs() then (set PosMs=0; set Cur=-1; seek(0); nil)	// loop
 		else let frameAt(pos) -> target in
-		if target<>Cur then (reach(target, MAX_CATCHUP); render())
+		(
+			if target<>Cur then (reach(target, MAX_CATCHUP); render());
+			if timeMs()>=LogAt then (
+				let timeMs()-ShownT0 -> t in
+				echoLn strFormat("> movie * : showing * fps, decode * ms, jumped * frames",
+					clock(pos), if t>0 then (Shown*1000)/t else 0, DecodeMs, Dropped);
+				set LogAt=timeMs()+10000;
+				nil
+			)
+		)
 	);
 	onTimeout(TICK_MS, #tick);
 	nil;;

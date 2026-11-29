@@ -48,6 +48,7 @@ def main():
     ap.add_argument("--key", type=float, default=2.0, help="seconds between full (key) frames")
     ap.add_argument("--threshold", type=int, default=10, help="per-channel change below which a pixel counts as unchanged")
     ap.add_argument("--title", default="")
+    ap.add_argument("--no-audio", action="store_true", help="leave the sound out (e.g. for the bare-metal Pi, which has no audio driver)")
     a = ap.parse_args()
     W, H = a.width, a.height
 
@@ -60,6 +61,7 @@ def main():
     audio = run(["ffmpeg", "-v", "error", "-ss", str(a.start), "-t", str(a.duration), "-i", a.input,
                  "-vn", "-ac", "2", "-ar", "44100", "-f", "s16le", "-"])
     audio = audio[: len(audio) & ~3]
+    if a.no_audio: audio = b""
     print(f"{n} frames {W}x{H} at {a.fps} fps, {len(audio)//4/44100:.1f} s of sound", file=sys.stderr)
 
     keyEvery = max(1, round(a.key * a.fps))
