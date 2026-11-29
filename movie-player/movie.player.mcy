@@ -145,7 +145,7 @@ fun reach(target, maxSteps)=
 fun startSound(ms)=
 	audioStop();
 	if Audio<>nil && Volume>.0.0 then
-		let ((ms*Mv.rateMv)/1000)*BYTES_PER_SAMPLE -> offset in
+		let ((ms/1000)*Mv.rateMv+((ms%1000)*Mv.rateMv)/1000)*BYTES_PER_SAMPLE -> offset in	// ms*rate overflows past 48 s
 		if offset<strLength(Audio) then soundPlayStereo16(Audio, offset, Volume);
 	nil;;
 
@@ -284,7 +284,7 @@ fun main()=
 	)
 	else (
 		echoLn strFormat("> * : * frames, * x *, *.* fps, * of sound", MoviePath, Mv.nMv, Mv.wMv, Mv.hMv,
-			Mv.fps100Mv/100, intPad0(2, Mv.fps100Mv%100), clock((Mv.audioLenMv/BYTES_PER_SAMPLE*1000)/max(1, Mv.rateMv)));
+			Mv.fps100Mv/100, intPad0(2, Mv.fps100Mv%100), clock(let Mv.audioLenMv/BYTES_PER_SAMPLE -> n in let max(1, Mv.rateMv) -> r in (n/r)*1000+((n%r)*1000)/r));	// in two steps: Minimacy ints overflow past 2^31
 		let tuiFontLoad("fonts/Helvetica_40_256.png") -> f40 in (
 			set FontTitle=tuiFontScale(f40, 4, 5);
 			set FontSmall=tuiFontScale(f40, 2, 5)

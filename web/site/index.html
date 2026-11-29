@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Minimacy in the browser</title>
+<style>
+	:root {
+		--bg: #0f1115; --panel: #171a21; --line: #262b36; --text: #e7e9ee; --muted: #9098a8;
+		--accent: #f2c94c; --live: #27ae60; --demo: #f2994a;
+	}
+	* { box-sizing: border-box; }
+	html, body { margin: 0; background: var(--bg); color: var(--text);
+		font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+	header { display: flex; align-items: baseline; gap: 14px; padding: 18px 24px 8px; flex-wrap: wrap; }
+	header h1 { font-size: 20px; margin: 0; font-weight: 650; }
+	header .sub { color: var(--muted); }
+	nav { display: flex; gap: 8px; padding: 8px 24px 0; flex-wrap: wrap; }
+	nav a { color: var(--text); text-decoration: none; padding: 7px 13px; border: 1px solid var(--line);
+		border-radius: 999px; background: var(--panel); }
+	nav a:hover { border-color: var(--muted); }
+	nav a.on { background: var(--accent); color: #111; border-color: var(--accent); font-weight: 600; }
+	main { padding: 16px 24px 32px; max-width: 1100px; }
+	.stage { position: relative; width: 100%; max-width: 800px; aspect-ratio: 800 / 480; background: #000;
+		border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+	canvas { display: block; width: 100%; height: 100%; outline: none; }
+	.overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center;
+		justify-content: center; gap: 10px; background: rgba(0,0,0,.72); text-align: center; padding: 16px; }
+	.overlay[hidden] { display: none; }
+	.overlay button { font: inherit; font-size: 17px; padding: 10px 22px; border-radius: 999px; border: 0;
+		background: var(--accent); color: #111; font-weight: 650; cursor: pointer; }
+	.overlay button[hidden] { display: none; }
+	.overlay .msg { color: var(--muted); max-width: 520px; }
+	.status { display: flex; gap: 16px; flex-wrap: wrap; margin: 10px 0 0; color: var(--muted); font-size: 13px; }
+	.pill { display: inline-block; padding: 1px 9px; border-radius: 999px; font-weight: 650; font-size: 12px; color: #111; }
+	.pill.live { background: var(--live); } .pill.demo { background: var(--demo); }
+	.keys { margin-top: 6px; color: var(--muted); font-size: 13px; }
+	kbd { font: 12px ui-monospace, Menlo, monospace; border: 1px solid var(--line); border-bottom-width: 2px;
+		border-radius: 4px; padding: 0 5px; color: var(--text); }
+	details { margin-top: 16px; max-width: 800px; }
+	summary { cursor: pointer; color: var(--muted); }
+	pre#log { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px;
+		max-height: 260px; overflow: auto; font: 12px/1.4 ui-monospace, Menlo, monospace; color: #c9ced8;
+		white-space: pre-wrap; margin: 8px 0 0; }
+	.about { max-width: 800px; color: var(--muted); margin-top: 18px; }
+	.about b { color: var(--text); font-weight: 600; }
+	@media (max-width: 600px) { header, nav, main { padding-left: 16px; padding-right: 16px; } }
+</style>
+</head>
+<body>
+<header>
+	<h1>Minimacy in the browser</h1>
+	<span class="sub">the same <code>.mcy</code> programs as on the Mac and the Raspberry Pi, on Minimacy's VM compiled to WebAssembly</span>
+</header>
+<nav id="apps"></nav>
+<main>
+	<div class="stage">
+		<canvas id="screen" width="800" height="480" tabindex="0"></canvas>
+		<div class="overlay" id="overlay">
+			<div id="overlayText" class="msg">Loading Minimacy…</div>
+			<button id="go" hidden>Start</button>
+		</div>
+	</div>
+	<div class="status">
+		<span>Network: <span id="net"></span></span>
+	</div>
+	<div class="keys" id="keys"></div>
+	<details>
+		<summary>Minimacy console</summary>
+		<pre id="log"></pre>
+	</details>
+	<p class="about">
+		<b>How it works.</b> Minimacy's C virtual machine is compiled to 64-bit WebAssembly with Emscripten.
+		The screen is a canvas, keys and clicks are passed in, and sound goes to Web Audio.
+		A page can't open network connections, so each TCP connection travels over a WebSocket to a small
+		relay (<code>serve.py</code>) on your machine. Minimacy does TLS itself, so HTTPS stays encrypted
+		end to end. Without the relay, the boards show their demo data.
+	</p>
+</main>
+<script>
+const APPS = {
+	mta:     { name: "MTA board",     file: "mta-board/mta.board.mcy",
+	           keys: "<kbd>T</kbd> dark/light theme · <kbd>A</kbd> automatic theme" },
+	airport: { name: "Airport board", file: "airport-board/airport.board.mcy",
+	           keys: "<kbd>Space</kbd> next page" },
+	strip:   { name: "Subway strip",  file: "strip-board/strip.board.mcy", keys: "" },
+	movie:   { name: "Movie player",  file: "movie-player/movie.player.mcy", media: "media/bbb.mmov", audio: true,
+	           keys: "<kbd>Space</kbd> pause · <kbd>←</kbd> <kbd>→</kbd> seek · <kbd>M</kbd> mute · <kbd>I</kbd> statistics" },
+};
+const params = new URLSearchParams(location.search);
+const appId = APPS[params.get("app")] ? params.get("app") : "mta";
+const app = APPS[appId];
+const extra = (params.get("args") || "").split(" ").filter(Boolean);
+
+const nav = document.getElementById("apps");
+for (const [id, a] of Object.entries(APPS)) {
+	const el = document.createElement("a");
+	el.href = "?app=" + id; el.textContent = a.name;
+	if (id === appId) el.className = "on";
+	nav.appendChild(el);
+}
+document.getElementById("keys").innerHTML = app.keys;
+
+// the relay only exists on the local server (serve.py); a page hosted elsewhere runs offline
+const local = location.hostname === "localhost" || location.hostname === "127.0.0.1";
+const relay = local && location.protocol === "http:" ? "ws://" + location.host + "/relay" : null;
+document.getElementById("net").innerHTML = relay
+	? '<span class="pill live">RELAY</span> live data through serve.py'
+	: '<span class="pill demo">OFFLINE</span> no relay here: the boards show demo data';
+
+const logEl = document.getElementById("log");
+const log = (t) => {
+	logEl.textContent += t + "\n";
+	if (logEl.textContent.length > 60000) logEl.textContent = logEl.textContent.slice(-40000);
+	logEl.scrollTop = 1e9;
+};
+const overlay = document.getElementById("overlay"), overlayText = document.getElementById("overlayText");
+const go = document.getElementById("go"), canvas = document.getElementById("screen");
+
+var Module = {
+	canvas,
+	mcyRelay: relay,
+	thisProgram: "/minimacy/bin/minimacy",
+	print: log, printErr: log,
+	mcyOnUiStart: (w, h) => {
+		document.querySelector(".stage").style.aspectRatio = w + " / " + h;
+		overlay.hidden = true;
+		canvas.focus();
+	},
+	mcyOnNet: (host, port) => log("> connect " + host + ":" + port),
+	setStatus: (s) => { if (s) overlayText.textContent = s; },
+	onRuntimeInitialized: () => ready(),
+};
+
+const memory64 = (() => { try { new WebAssembly.Memory({ initial: 1, address: "i64" }); return true; } catch (e) { return false; } })();
+if (!memory64) overlayText.textContent = "This browser doesn't support 64-bit WebAssembly (Memory64), which Minimacy needs. Try a recent Chrome, Edge or Firefox.";
+
+async function ready() {
+	Module.mcyAttachMouse(canvas);
+	const args = ["-s", "/minimacy/demos/" + app.file, ...extra];
+	if (app.media) {
+		overlayText.textContent = "Downloading the movie…";
+		try {
+			const r = await fetch(app.media);
+			if (!r.ok) throw new Error(r.status);
+			const data = new Uint8Array(await r.arrayBuffer());
+			const dir = "/minimacy/demos/movie-player/media";
+			Module.FS.mkdirTree(dir);
+			Module.FS.writeFile(dir + "/bbb.mmov", data);
+		} catch (e) {
+			overlayText.textContent = "The movie file isn't on this server. Run movie-player/get-bbb.sh, then web/build.sh.";
+			return;
+		}
+	}
+	const start = () => {
+		if (app.audio) Module.mcyAudioContext();	// browsers allow sound only after a click
+		overlayText.textContent = "Starting " + app.name + "…";
+		go.hidden = true;
+		log("> minimacy " + args.join(" "));
+		setTimeout(() => Module.callMain(args), 0);
+	};
+	if (app.audio) {
+		overlayText.textContent = app.name + " is ready. It plays with sound.";
+		go.hidden = false;
+		go.onclick = start;
+	} else start();
+}
+canvas.addEventListener("mousedown", () => canvas.focus());
+</script>
+<script src="minimacy.js"></script>
+</body>
+</html>

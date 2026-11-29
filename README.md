@@ -28,6 +28,7 @@ A NYC-subway countdown board for an 800×480 display. It shows real-time departu
 | [`airport-board/`](airport-board/) | The airport board (`airport.board.mcy`) with its copy of `transit.ui` |
 | [`strip-board/`](strip-board/) | The subway strip map (`strip.board.mcy`) with its copy of `transit.ui` |
 | [`movie-player/`](movie-player/) | The movie player (`movie.player.mcy`), the converter (`make-movie.py`) and `get-bbb.sh` |
+| [`web/`](web/) | All four demos in a browser tab: Minimacy's VM compiled to WebAssembly, with a canvas screen, Web Audio, and a local relay for live data (`web/build.sh`, then `python3 web/serve.py`) |
 | [`raspberry-pi/`](raspberry-pi/) | Running the boards on a Raspberry Pi 4; one SD card carries all three, and `app.conf` picks which starts (ready-made SD card zip under [Releases](https://github.com/sahuguet/minimacy-demos/releases/latest)): a bare-metal SD card (Minimacy only, no Linux), or Raspberry Pi OS. Includes a rebuilt Minimacy image with an 800×480 screen mode and the patch for it. |
 | [`NOTES.md`](NOTES.md) | What Minimacy's graphics and fonts can and can't do, how to design a transit UI library around that, porting notes, and size/memory measurements |
 | [`skills/minimacy/`](skills/minimacy/) | A [Claude skill](https://docs.claude.com/en/docs/claude-code/skills) with practical knowledge of Minimacy, so Claude can work with the language and its tools reliably |
@@ -72,6 +73,10 @@ Plays a movie with sound (one minute of Big Buck Bunny, © Blender Foundation, C
 | ![movie](screenshots/movie-player-1.png) | ![movie](screenshots/movie-player-2.png) |
 
 Code in [`movie-player/`](movie-player/); run `movie-player/get-bbb.sh` first to make the movie file.
+
+## In the browser
+
+`web/` compiles Minimacy's VM to WebAssembly, and the same four programs run in a browser tab: the boards with live data (through a small local relay, since a page can't open TCP connections), and the movie with sound. See [`web/README.md`](web/README.md).
 
 ## Quick start (macOS)
 
