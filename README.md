@@ -26,7 +26,8 @@ A NYC-subway countdown board for an 800×480 display. It shows real-time departu
 |---|---|
 | [`mta-board/`](mta-board/) | The app (`mta.board.mcy`) and `transit.ui`, a small widget library for transit displays: themes, fonts and font scaling, text fitting, route bullets, status tags, scrolling ticker |
 | [`airport-board/`](airport-board/) | The airport board (`airport.board.mcy`) with its copy of `transit.ui` |
-| [`raspberry-pi/`](raspberry-pi/) | Running the boards on a Raspberry Pi 4; one SD card carries both, and `app.conf` picks which starts (ready-made SD card zip under [Releases](https://github.com/sahuguet/minimacy-demos/releases/latest)): a bare-metal SD card (Minimacy only, no Linux), or Raspberry Pi OS. Includes a rebuilt Minimacy image with an 800×480 screen mode and the patch for it. |
+| [`strip-board/`](strip-board/) | The subway strip map (`strip.board.mcy`) with its copy of `transit.ui` |
+| [`raspberry-pi/`](raspberry-pi/) | Running the boards on a Raspberry Pi 4; one SD card carries all three, and `app.conf` picks which starts (ready-made SD card zip under [Releases](https://github.com/sahuguet/minimacy-demos/releases/latest)): a bare-metal SD card (Minimacy only, no Linux), or Raspberry Pi OS. Includes a rebuilt Minimacy image with an 800×480 screen mode and the patch for it. |
 | [`NOTES.md`](NOTES.md) | What Minimacy's graphics and fonts can and can't do, how to design a transit UI library around that, porting notes, and size/memory measurements |
 | [`skills/minimacy/`](skills/minimacy/) | A [Claude skill](https://docs.claude.com/en/docs/claude-code/skills) with practical knowledge of Minimacy, so Claude can work with the language and its tools reliably |
 
@@ -50,6 +51,17 @@ Departures for an airport as a grid of flight cards, set up for **Paris CDG** an
 
 Code in [`airport-board/`](airport-board/).
 
+## Subway strip map
+
+An in-car "strip map" like the screens of NYC's newest subway cars. It follows a real train and shows its next stations along the route line, **with station names at 45°**. Minimacy can't rotate anything, so `transit.ui` rotates text with three shears done by fast native blits. The board shows NEXT STOP, "2 stops, 3 stops…", and transfer bullets per station. Same 800×480 display.
+
+| | |
+|---|---|
+| ![strip live](screenshots/strip-live.png) | ![strip demo](screenshots/strip-demo.png) |
+| Live: a southbound A train running express from 181 St | Demo mode: about to reach 42 St-Port Authority |
+
+Code in [`strip-board/`](strip-board/).
+
 ## Quick start (macOS)
 
 ```sh
@@ -58,6 +70,7 @@ git clone https://github.com/sahuguet/minimacy-demos
 cd minimacy/macos/cmdline && make nox && make x11 && cd ../../..   # X11 build needs XQuartz
 minimacy/bin/minimacyMacX11 -s minimacy-demos/mta-board/mta.board.mcy
 minimacy/bin/minimacyMacX11 -s minimacy-demos/airport-board/airport.board.mcy
+minimacy/bin/minimacyMacX11 -s minimacy-demos/strip-board/strip.board.mcy
 ```
 
 ## Status and caveats

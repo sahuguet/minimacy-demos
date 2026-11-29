@@ -1,6 +1,11 @@
 # The boards on a Raspberry Pi with an 800×480 HDMI panel
 
-Both demos, the **MTA board** (`../mta-board`) and the **airport board** (`../airport-board`), are laid out for **800×480** and set up for a 7-inch **HDMI** panel at that resolution. One SD card carries both. The first word of `app.conf` on the card chooses which starts: `mta.board` (default) or `airport.board`.
+The three demos are laid out for **800×480** and set up for a 7-inch **HDMI** panel at that resolution:
+- the **MTA board** (`../mta-board`);
+- the **airport board** (`../airport-board`);
+- the **subway strip map** (`../strip-board`).
+
+One SD card carries all three. The first word of `app.conf` on the card chooses which starts: `mta.board` (default), `airport.board` or `strip.board`.
 
 There are two ways to run it. Both need a network connection for live data. Without one, the board runs in **demo mode**: example departures under an orange DEMO tag, with a notice that the times aren't real. It turns LIVE by itself once the network works.
 
@@ -38,6 +43,7 @@ LGA            # IATA code on avionio.com
    ```sh
    sh raspberry-pi/make-sd-card.sh "/Volumes/NO NAME"                 # MTA board; your card's volume name
    sh raspberry-pi/make-sd-card.sh --app airport "/Volumes/NO NAME"   # airport board
+   sh raspberry-pi/make-sd-card.sh --app strip "/Volumes/NO NAME"     # subway strip map
    ```
    Or run it without an argument and copy the contents of `raspberry-pi/build/sd-card/` to the card root. The root must contain `config.txt`, `minimacyRpi4.img`, `start4.elf`, `boot.mcy`, `mta.board.mcy`, `fonts/` and so on, not a folder containing them.
 3. Eject the card and put it in the Pi. Connect the panel to **HDMI 0**, the micro-HDMI port **next to the USB-C power port**. On HDMI 1 you'll only ever see the firmware's rainbow screen. Connect an **Ethernet cable** for live data (optionally a USB keyboard: N/S, Space, T, A, R), and power on.

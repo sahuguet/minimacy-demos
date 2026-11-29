@@ -1,0 +1,571 @@
+// strip.board - in-car subway "strip map": the next stations of a running train, with station
+// names written at 45 degrees, modelled on the screens of NYC's newest subway cars.
+//
+// usage:
+//   <minimacy>/bin/minimacyMacX11 -s strip-board/strip.board.mcy [ROUTE] [options]
+//
+//   ROUTE           subway route (default A)
+//   --direction D   S (southbound, default) or N
+//   --station ID    follow the train that will reach this station next, e.g. A27 (42 St-Port
+//                   Authority); default: a train with the most stops ahead
+//   --png FILE      headless mode: render one frame to FILE and exit
+//   --offline       demo mode with the bundled sample (an A train, southbound)
+//   --fullscreen    borderless window covering the screen (use when the screen is 800 x 480)
+//
+// The same options can be written in strip.conf next to this file.
+// keys: SPACE follow another train, R refresh now, Q or ESC quit
+//
+// Data: Transiter (https://demo.transiter.dev, fed by MTA GTFS-Realtime):
+//   routes/<R>/trips             all running trains of the route (chosen once, ~0.7 MB)
+//   routes/<R>/trips/<id>        the followed train, every 20 s (~25 KB)
+//   stops/<id>?skip_stop_times   routes at a station and its transfers, for the bullets under
+//                                each station (fetched in the background, cached)
+// Network states, as on the other boards: LIVE (green), DEMO (orange, the bundled train with its
+// times shifted to look current, looping), CONNECTION LOST (red, last data for up to 5 minutes).
+
+use core.net.http.cli;;
+use core.util.json;;
+use core.2d.font;;
+use core.2d.png;;
+use core.2d.png.maker;;
+use transit.ui;;
+
+const TRANSITER="https://demo.transiter.dev/systems/us-ny-subway/";;
+const DEFAULT_ROUTE="A";;
+
+// id, label on bullets, colour, text colour, long name (from Transiter's route list)
+const ROUTES={
+	["1", "1", 0xD82233, 0xFFFFFF, "Broadway - 7 Avenue Local"],
+	["2", "2", 0xD82233, 0xFFFFFF, "7 Avenue Express"],
+	["3", "3", 0xD82233, 0xFFFFFF, "7 Avenue Express"],
+	["4", "4", 0x009952, 0xFFFFFF, "Lexington Avenue Express"],
+	["5", "5", 0x009952, 0xFFFFFF, "Lexington Avenue Express"],
+	["6", "6", 0x009952, 0xFFFFFF, "Lexington Avenue Local"],
+	["6X", "6", 0x009952, 0xFFFFFF, "Pelham Bay Park Express"],
+	["7", "7", 0x9A38A1, 0xFFFFFF, "Flushing Local"],
+	["7X", "7", 0x9A38A1, 0xFFFFFF, "Flushing Express"],
+	["A", "A", 0x0062CF, 0xFFFFFF, "8 Avenue Express"],
+	["B", "B", 0xEB6800, 0xFFFFFF, "6 Avenue Express"],
+	["C", "C", 0x0062CF, 0xFFFFFF, "8 Avenue Local"],
+	["D", "D", 0xEB6800, 0xFFFFFF, "6 Avenue Express"],
+	["E", "E", 0x0062CF, 0xFFFFFF, "8 Avenue Local"],
+	["F", "F", 0xEB6800, 0xFFFFFF, "Queens Blvd Express/6 Av Local"],
+	["FS", "S", 0x7C858C, 0xFFFFFF, "Franklin Avenue Shuttle"],
+	["FX", "F", 0xEB6800, 0xFFFFFF, "Brooklyn F Express"],
+	["G", "G", 0x799534, 0xFFFFFF, "Brooklyn-Queens Crosstown"],
+	["GS", "S", 0x7C858C, 0xFFFFFF, "42 St Shuttle"],
+	["H", "S", 0x7C858C, 0xFFFFFF, "Rockaway Park Shuttle"],
+	["J", "J", 0x8E5C33, 0xFFFFFF, "Nassau St Local"],
+	["L", "L", 0x7C858C, 0xFFFFFF, "14 St-Canarsie Local"],
+	["M", "M", 0xEB6800, 0xFFFFFF, "Queens Blvd Local/6 Av Local"],
+	["N", "N", 0xF6BC26, 0x000000, "Broadway Local"],
+	["Q", "Q", 0xF6BC26, 0x000000, "Broadway Express"],
+	["R", "R", 0xF6BC26, 0x000000, "Broadway Local"],
+	["SI", "SIR", 0x08179C, 0xFFFFFF, "Staten Island Railway"],
+	["W", "W", 0xF6BC26, 0x000000, "Broadway Local"],
+	["Z", "Z", 0x8E5C33, 0xFFFFFF, "Nassau St Express"]
+};;
+
+//---------------- layout: 800 x 480 panel (7")
+const SCREEN_W=800;;
+const SCREEN_H=480;;
+const STATUS_H=28;;
+const STATUS_Y=SCREEN_H-STATUS_H;;
+const MARGIN=24;;
+const LINE_Y=316;;			// the route line
+const STRIP_X0=300;;			// first (next) station
+const SPACING=62;;			// between stations
+const NB_VISIBLE=8;;
+const BULLET_D=118;;
+const NEXT_BAR=30;;			// thickness of the "next stop" bar
+const LABEL_MAX=230;;			// longest station label, in pixels along the 45-degree line
+
+//---------------- colours
+const BG=0x0b0e26;;
+const BG_DARK=0x070919;;
+const WHITE=0xffffff;;
+const GREY=0x9aa3c7;;
+const DIM=0x5c6596;;
+const GREEN=0x00a651;;
+const RED=0xee352e;;
+const ORANGE=0xff8a00;;
+const BLACK=0x000000;;
+
+//---------------- timing
+const REFRESH_MS=20000;;
+const RETRY_MS=15000;;
+const STALE_S=300;;
+const TASK_GAP_MS=300;;
+const SNAPSHOT_WAIT_MS=40000;;
+
+//---------------- state
+struct Stop=[idSp, parentSp, nameSp, timeSp];;	// timeSp: arrival, Unix seconds
+
+var Route;;
+var Direction="S";;
+var Station;;
+var TripId;;
+var Skip=0;;			// SPACE: follow the n-th best train instead
+var Stops;;
+var Live=false;;
+var Demo=false;;
+var Updated;;
+var Shift=0;;			// demo: added to every time
+var Started=false;;
+var Screen;;
+var Snapshot;;
+var Offline=false;;
+var Fullscreen=false;;
+var Transfers=hashmapCreate(8);;	// station (parent id) -> list of route ids, in display order
+var TransferTried=hashmapCreate(8);;
+
+var FontBullet;;
+var FontHead;;
+var FontTime;;
+var FontSmall;;
+var FontTiny;;
+var FontLabel2;;			// 2x fonts for the 45-degree text
+var FontNext2;;
+
+//---------------- time (New York)
+fun _nthSunday(y, month, n)=
+	let date(timeFromDate(y, month, 1, 12, 0, 0)) -> [_, _, _, w, _, _, _] in
+	1 + (7-w)%7 + 7*(n-1);;
+
+fun nyOffset(t)=
+	let date(t) -> [y, _, _, _, _, _, _] in
+	let timeFromDate(y, 3, _nthSunday(y, 3, 2), 7, 0, 0) -> dstStart in
+	let timeFromDate(y, 11, _nthSunday(y, 11, 1), 6, 0, 0) -> dstEnd in
+	if t>=dstStart && t<dstEnd then -4*3600 else -5*3600;;
+
+fun clockText(t)=
+	let date(t+nyOffset(t)) -> [_, _, _, _, h, m, _] in
+	strFormat("*:* *", if h%12==0 then 12 else h%12, intPad0(2, m), if h<12 then "AM" else "PM");;
+
+//---------------- routes and names
+fun routeInfo(id)=
+	let nil -> found in (
+		for r of ROUTES do let r -> [rid, _, _, _, _] in if rid==id then set found=r;
+		if found==nil then [id, id, 0x7c858c, 0xffffff, ""] else found
+	);;
+
+fun routeOrder(id)= let -1 -> k in (for r, i of ROUTES do let r -> [rid, _, _, _, _] in if rid==id then set k=i; k);;
+
+fun _replace(s, pairs)= if pairs==nil then s else let head(pairs) -> [a, b] in _replace(strReplace(s, a, b), tail(pairs));;
+
+// station and service names, shortened the way the car screens do
+fun shortName(s)=
+	tuiLatin(_replace(s, ["Port Authority Bus Terminal", "PABT"]::["Avenue", "Av"]::["Boulevard", "Blvd"]::["Street", "St"]::["Square", "Sq"]::nil));;
+
+//---------------- JSON
+fun _str(json, path)=
+	if path==nil then jsonStringGet(json)
+	else if json<>nil then _str(jsonFieldGet(json, head(path)), tail(path));;
+
+fun parseStops(trip)=
+	let fifoCreate() -> fifo in
+	(
+		for st in jsonListGet(jsonFieldGet(trip, "stopTimes")) do
+			let _str(st, "arrival"::"time"::nil) -> t in
+			let if strEmpty(t) then _str(st, "departure"::"time"::nil) else t -> t in
+			let _str(st, "stop"::"id"::nil) -> id in
+			if !strEmpty(t) && id<>nil then
+			fifoIn(fifo, [idSp=id, parentSp=strLeft(id, strLength(id)-1), nameSp=shortName(_str(st, "stop"::"name"::nil)), timeSp=intFromStr(t)]);
+		fifoList(fifo)
+	);;
+
+fun upcoming(stops, now)= listFilter(stops, lambda(s)= s.timeSp+Shift>=now-15);;
+
+// choose the train to follow among the route's running trains
+fun pickTrip(trips, now)=
+	let listFilter(jsonListGet(jsonFieldGet(trips, "trips")), lambda(t)=
+		strContains(_str(t, "id"::nil), strConcat("..", Direction))) -> candidates in
+	let listMap(candidates, lambda(t)=
+		let parseStops(t) -> stops in
+		let upcoming(stops, now) -> ahead in
+		if ahead<>nil && listLength(ahead)<listLength(stops) then	// running: some stops behind, some ahead
+		let if Station==nil then -listLength(ahead)
+			else let listFind(ahead, lambda(s)= s.parentSp==Station) -> s in if s==nil then nil else s.timeSp -> score in
+		if score<>nil then [score, t]
+	) -> scored in
+	let quicksort(scored, lambda([a, _], [b, _])= a<b) -> sorted in
+	let listGet(sorted, if sorted==nil then 0 else Skip%listLength(sorted)) -> best in
+	if best<>nil then let best -> [_, t] in t;;
+
+//---------------- network
+fun fetchUrl(url, redirects, cb)=
+	let httpCreate(nil, url, "HTTP/1.0") -> h in
+	(
+		httpSetTimeout(h, 15000);
+		httpSend(h, lambda(code, data)=
+			if (code==301 || code==302 || code==303 || code==307 || code==308) && redirects>0 then (
+				let httpGetHeader(h, "location") -> loc in
+				if loc<>nil then fetchUrl(loc, redirects-1, cb) else (call cb(nil); nil)
+			)
+			else (call cb(if code==200 then data else nil); nil)
+		);
+		nil
+	);;
+
+fun onTrip(trip)=
+	set TripId=_str(trip, "id"::nil);
+	set Stops=parseStops(trip);
+	set Live=true;
+	set Demo=false;
+	set Shift=0;
+	set Updated=time();
+	dataReady();;
+
+fun onFetchFailed()=
+	echoLn "> no network";
+	if Stops==nil || Demo || time()-Updated>STALE_S then (if !Demo then loadDemo(); nil)
+	else (set Live=false; nil);
+	dataReady();;
+
+fun chooseTrain()=
+	fetchUrl(strFormat("*routes/*/trips", TRANSITER, Route), 1, lambda(data)=
+		let if data<>nil then jsonParse(data, 0) -> [json, _] in
+		if json==nil then onFetchFailed()
+		else
+		let pickTrip(json, time()) -> trip in
+		if trip==nil then (echoLn strFormat("> no running * train going *", Route, Direction); onFetchFailed())
+		else onTrip(trip)
+	);;
+
+fun refresh()=
+	if Offline then onFetchFailed()
+	else if TripId==nil then chooseTrain()
+	else fetchUrl(strFormat("*routes/*/trips/*", TRANSITER, Route, TripId), 1, lambda(data)=
+		let if data<>nil then jsonParse(data, 0) -> [json, _] in
+		if json==nil then (set TripId=nil; chooseTrain())	// gone (arrived) or unreachable: choose again
+		else
+		let parseStops(json) -> stops in
+		if nil==upcoming(stops, time()) then (set TripId=nil; chooseTrain())
+		else onTrip(json)
+	);;
+
+//---------------- demo
+fun reshiftDemo()=
+	// the sample train arrives at 42 St-Port Authority in one minute (or at its first stop)
+	let listFind(Stops, lambda(s)= s.parentSp=="A27") -> s in
+	let if s==nil then head(Stops) else s -> s in
+	if s<>nil then set Shift=time()+60-s.timeSp;
+	nil;;
+
+fun loadDemo()=
+	let load("sample/trip-A-S.json") -> data in
+	let if data<>nil then jsonParse(data, 0) -> [json, _] in
+	(
+		if json<>nil then set Stops=parseStops(json);
+		let load("sample/transfers.json") -> t in
+		let if t<>nil then jsonParse(t, 0) -> [map, _] in
+		if map<>nil then
+			for stop in Stops do
+				let jsonFieldGet(map, stop.parentSp) -> l in
+				if l<>nil then hashmapSet(Transfers, stop.parentSp, listMap(jsonListGet(l), #jsonStringGet));
+		set Demo=true;
+		set Live=false;
+		set Updated=time();
+		reshiftDemo();
+		nil
+	);;
+
+//---------------- transfers, in the background (one request at a time, cached for good)
+var Tasks=fifoCreate();;
+var TaskBusy=false;;
+var Queued=hashmapCreate(8);;
+
+fun runTasks()=
+	if !TaskBusy then
+	let fifoOut(Tasks) -> task in
+	if task<>nil then (
+		set TaskBusy=true;
+		call task(lambda()= (set TaskBusy=false; onTimeout(TASK_GAP_MS, #runTasks); true));
+		nil
+	);
+	nil;;
+
+fun addTask(key, task)=
+	if hashmapGet(Queued, key)==nil then (
+		hashmapSet(Queued, key, true);
+		fifoIn(Tasks, lambda(done)= (call task(done); true));
+		runTasks();
+		nil
+	);
+	nil;;
+
+fun tasksIdle()= !TaskBusy && nil==fifoNext(Tasks);;
+
+fun _serviceRoutes(stop)=
+	let jsonListGet(jsonFieldGet(stop, "serviceMaps")) -> maps in
+	let listFind(maps, lambda(m)= _str(m, "configId"::nil)=="alltimes") -> m in
+	let if m==nil then head(maps) else m -> m in
+	listMap(jsonListGet(jsonFieldGet(m, "routes")), lambda(r)= _str(r, "id"::nil));;
+
+fun addRoutes(parent, routes)=
+	let hashmapGet(Transfers, parent) -> have in
+	(
+		for r in routes do if !listContains(have, r) then set have=listConcat(have, r::nil);
+		hashmapSet(Transfers, parent, have);
+		nil
+	);;
+
+fun stopUrl(id, withTransfers)=
+	strFormat("*stops/*?skip_stop_times=true&skip_alerts=true*", TRANSITER, id, if withTransfers then "" else "&skip_transfers=true");;
+
+fun queueTransfers(parent)=
+	if !Demo && hashmapGet(TransferTried, parent)==nil then (
+		hashmapSet(TransferTried, parent, true);
+		addTask(parent, lambda(done)=
+			fetchUrl(stopUrl(parent, true), 1, lambda(data)=
+				let if data<>nil then jsonParse(data, 0) -> [stop, _] in
+				(
+					if stop<>nil then (
+						addRoutes(parent, _serviceRoutes(stop));
+						// connected stations (e.g. Times Sq for 42 St-Port Authority): their routes too
+						for tr in jsonListGet(jsonFieldGet(stop, "transfers")) do
+							let _str(tr, "toStop"::"id"::nil) -> to in
+							if to<>nil then addTask(strConcat(parent, to), lambda(done2)=
+								fetchUrl(stopUrl(to, false), 1, lambda(d2)=
+									let if d2<>nil then jsonParse(d2, 0) -> [s2, _] in
+									(
+										if s2<>nil then addRoutes(parent, _serviceRoutes(s2));
+										call done2();
+										nil
+									)
+								)
+							);
+						nil
+					)
+					else (hashmapSet(TransferTried, parent, nil); nil);	// try again later
+					call done();
+					nil
+				)
+			)
+		)
+	);
+	nil;;
+
+// bullets under a station: other routes, one bullet per label (6 and 6X are both "6"), route order
+fun transferLabels(parent)=
+	let listFilter(hashmapGet(Transfers, parent), lambda(r)= r<>Route) -> routes in
+	let quicksort(routes, lambda(a, b)= routeOrder(a)<routeOrder(b)) -> routes in
+	let nil -> labels in (
+		for r in routes do
+			let routeInfo(r) -> [_, label, _, _, _] in
+			if !listContains(listMap(labels, lambda([l, _])= l), label) then set labels=listConcat(labels, [label, r]::nil);
+		labels
+	);;
+
+//---------------- drawing
+fun take(l, n)= if l<>nil && n>0 then head(l)::take(tail(l), n-1);;
+
+// split a name in two lines at a '-' or a space so that the first part fits in w pixels
+fun wrap2(tf, s, w)=
+	if tuiTextWidth(tf, s)<=w then s::nil
+	else
+	let nil -> dash in
+	let nil -> space in (
+		// prefer the last '-' that fits ("Far Rockaway-" / "Mott Av"), else the last space
+		for i=1;i<strLength(s)-1 do
+			let strGet(s, i) -> c in
+			if c=='-' && tuiTextWidth(tf, strLeft(s, i+1))<=w then set dash=i
+			else if c==32 && tuiTextWidth(tf, strLeft(s, i))<=w then set space=i;
+		let if dash<>nil then dash else space -> best in
+		if best==nil then tuiFit(tf, s, w)::nil
+		else
+		let strGet(s, best)=='-' -> dash in
+		strLeft(s, if dash then best+1 else best)::tuiFit(tf, strTrim(strSlice(s, best+1, nil)), w)::nil
+	);;
+
+fun drawLeft(bmp, ahead, now)=
+	let routeInfo(Route) -> [_, label, color, text, longName] in
+	let listLast(Stops) -> last in
+	let MARGIN+BULLET_D/2 -> cx in
+	(
+		bitmapBlit(bmp, MARGIN, 40, tuiDisc(BULLET_D, color), 0, 0, nil, nil, BLEND_ALPHA);
+		tuiText(bmp, cx, 40+BULLET_D/2, ALIGN_CENTER, label, FontBullet, text);
+		tuiText(bmp, MARGIN, 196, ALIGN_LEFT, tuiFit(FontTime, shortName(longName), 250), FontTime, WHITE);
+		let if last==nil then nil else wrap2(FontHead, last.nameSp, 250) -> lines in
+		let 234+34*listLength(lines) -> y in
+		(
+			for line, i of arrayFromList(lines) do tuiText(bmp, MARGIN, 234+34*i, ALIGN_LEFT, line, FontHead, WHITE);
+			let head(ahead) -> next in
+			if next<>nil then (
+				let (next.timeSp+Shift-now+30)/60 -> mins in
+				tuiText(bmp, MARGIN, y+8, ALIGN_LEFT,
+					if mins<=0 then "Arriving at the next stop" else strFormat("Next stop in * min", mins), FontSmall, GREY);
+				if last<>nil then
+					tuiText(bmp, MARGIN, y+30, ALIGN_LEFT,
+					strFormat("* stops \$b7 arrives *", listLength(ahead), clockText(last.timeSp+Shift)), FontSmall, GREY)
+			);
+			nil
+		)
+	);;
+
+fun drawStation(bmp, i, stop, color)=
+	let STRIP_X0+i*SPACING -> x in
+	(
+		if i==0 then (
+			// next stop: a bar climbing at 45 degrees, "NEXT STOP" above it, the name on it
+			let tuiFit(FontNext2, stop.nameSp, 2*LABEL_MAX) -> name in
+			let tuiTextWidth(FontNext2, name)/2 -> w in
+			(
+				tuiBar45(bmp, x, LINE_Y, w+40, NEXT_BAR, color);
+				tuiText45(bmp, x-14, LINE_Y-34, "NEXT STOP", FontLabel2, color);
+				tuiText45(bmp, x+20, LINE_Y-8, name, FontNext2, WHITE)
+			);
+			bitmapBlit(bmp, x-13, LINE_Y-13, tuiDisc(26, WHITE), 0, 0, nil, nil, BLEND_ALPHA);
+			bitmapBlit(bmp, x-7, LINE_Y-7, tuiDisc(14, BG), 0, 0, nil, nil, BLEND_ALPHA)
+		)
+		else (
+			tuiText45(bmp, x+9, LINE_Y-10, tuiFit(FontLabel2, stop.nameSp, 2*LABEL_MAX), FontLabel2, WHITE);
+			bitmapBlit(bmp, x-6, LINE_Y-6, tuiDisc(12, WHITE), 0, 0, nil, nil, BLEND_ALPHA);
+			tuiText(bmp, x, LINE_Y+20, ALIGN_CENTER, strFormat("* stops", i+1), FontTiny, GREY)
+		);
+		// transfers: rows of 3 small bullets (narrower than the station spacing, so groups stay apart)
+		for l, k of arrayFromList(take(transferLabels(stop.parentSp), 9)) do
+			let l -> [label, r] in
+			let routeInfo(r) -> [_, _, c, _, _] in
+			tuiBullet(bmp, x-15+(k%3)*15, LINE_Y+40+(k/3)*16, 14, label, c, FontTiny);
+		nil
+	);;
+
+fun drawStrip(bmp, ahead)=
+	let routeInfo(Route) -> [_, _, color, _, _] in
+	let take(ahead, NB_VISIBLE) -> visible in
+	let listLength(ahead)-listLength(visible) -> more in
+	(
+		if visible<>nil then bitmapFillRectangle(bmp, STRIP_X0, LINE_Y-4, SCREEN_W-STRIP_X0, 8, color, nil);
+		// draw from the right so the next stop's bar and label end up on top
+		for i=listLength(visible)-1;i>=0;i-1 do drawStation(bmp, i, listGet(visible, i), color);
+		if more>0 then
+			tuiText(bmp, SCREEN_W-MARGIN, STATUS_Y-18, ALIGN_RIGHT,
+				strFormat("+ * more stops to *", more, (listLast(ahead)).nameSp), FontSmall, GREY);
+		nil
+	);;
+
+fun drawStatus(bmp)=
+	bitmapFillRectangle(bmp, 0, STATUS_Y, SCREEN_W, STATUS_H, BG_DARK, nil);
+	let STATUS_Y+STATUS_H/2 -> cy in
+	let
+		if !Started then ["CONNECTING", GREY, BLACK, "Finding a train..."]
+		else if Live then ["LIVE", GREEN, WHITE, strFormat("Updated *", clockText(Updated))]
+		else if Demo then ["DEMO", ORANGE, BLACK, "No network connection - example train, not real times"]
+		else ["CONNECTION LOST", RED, WHITE, strFormat("Showing data from * - retrying", clockText(Updated))]
+	-> [label, bg, fg, message] in
+	let tuiPill(bmp, MARGIN, cy, 18, label, FontTiny, bg, fg) -> w in
+	(
+		tuiText(bmp, MARGIN+w+10, cy, ALIGN_LEFT, message, FontTiny, if Demo then WHITE else GREY);
+		tuiText(bmp, SCREEN_W-MARGIN, cy, ALIGN_RIGHT, "Data: MTA GTFS-Realtime via Transiter", FontTiny, DIM);
+		nil
+	);;
+
+fun render()=
+	let time() -> now in
+	let if Stops==nil then nil else upcoming(Stops, now) -> ahead in
+	(
+		if Demo && listLength(ahead)<NB_VISIBLE then (reshiftDemo(); set ahead=upcoming(Stops, now));
+		bitmapErase(Screen, BG);
+		tuiText(Screen, SCREEN_W-MARGIN, 34, ALIGN_RIGHT, clockText(now), FontTime, WHITE);
+		if Stops<>nil then (
+			drawLeft(Screen, ahead, now);
+			drawStrip(Screen, ahead)
+		)
+		else if Started then
+			tuiText(Screen, SCREEN_W/2, LINE_Y-60, ALIGN_CENTER, strFormat("No * train running", Route), FontTime, GREY);
+		drawStatus(Screen);
+		if Snapshot==nil then uiUpdate();
+		nil
+	);;
+
+//---------------- loops
+fun queueBackground()=
+	for s in take(upcoming(Stops, time()), NB_VISIBLE+2) do queueTransfers(s.parentSp);
+	nil;;
+
+fun saveSnapshot()=
+	render();
+	save(pngFromBitmap(Screen, false), Snapshot);
+	echoLn strFormat("> saved *", Snapshot);
+	exit();
+	nil;;
+
+fun snapshotWait(deadline)=
+	if tasksIdle() || timeMs()>deadline then saveSnapshot()
+	else (onTimeout(500, lambda()= snapshotWait(deadline)); nil);;
+
+fun dataReady()=
+	set Started=true;
+	render();
+	queueBackground();
+	if Snapshot<>nil then snapshotWait(timeMs()+SNAPSHOT_WAIT_MS);
+	nil;;
+
+fun clockLoop()= render(); onTimeout(1000, #clockLoop); nil;;
+fun refreshLoop()=
+	let if Live then REFRESH_MS else RETRY_MS -> delay in (
+		refresh();
+		onTimeout(delay, #refreshLoop);
+		nil
+	);;
+
+fun onKey(code)=
+	if code==32 then (set Skip=Skip+1; set TripId=nil; refresh(); nil)
+	else if code=='r' || code=='R' then (refresh(); nil)
+	else if code=='q' || code=='Q' || code==27 then (exit(); nil);;
+
+//---------------- options
+fun confArgs()=
+	let load("strip.conf") -> conf in
+	if conf<>nil then
+	let fifoCreate() -> fifo in
+	(
+		for line in strLines(conf) do
+			let strCharPos(line, '#', 0) -> i in
+			let if i==nil then line else strLeft(line, i) -> line in
+			for word in strSplit(" ", strReplace(line, "\t", " ")) do
+				if !strEmpty(word) then fifoIn(fifo, word);
+		fifoList(fifo)
+	);;
+
+fun parseArgs(l)=
+	if l<>nil then
+	if strEmpty(head(l)) then parseArgs(tail(l))
+	else if head(l)=="--png" then (set Snapshot=head(tail(l)); parseArgs(tail(tail(l))))
+	else if head(l)=="--direction" then (set Direction=strUppercase(head(tail(l))); parseArgs(tail(tail(l))))
+	else if head(l)=="--station" then (set Station=strUppercase(head(tail(l))); parseArgs(tail(tail(l))))
+	else if head(l)=="--offline" then (set Offline=true; parseArgs(tail(l)))
+	else if head(l)=="--fullscreen" then (set Fullscreen=true; parseArgs(tail(l)))
+	else (set Route=strUppercase(head(l)); parseArgs(tail(l)));;
+
+fun main()=
+	set Route=DEFAULT_ROUTE;
+	parseArgs(listConcat(confArgs(), args()));
+	let tuiFontLoad("fonts/Helvetica_40_256.png") -> f40 in
+	let tuiFontLoad("fonts/Helvetica_80_256.png") -> f80 in
+	(
+		set FontBullet=f80;
+		set FontHead=tuiFontScale(f40, 4, 5);		// 32 px
+		set FontTime=tuiFontScale(f40, 7, 10);		// 28 px
+		set FontSmall=tuiFontScale(f40, 2, 5);		// 16 px
+		set FontTiny=tuiFontScale(f40, 3, 10);		// 12 px
+		set FontLabel2=f40;				// station names: 20 px, drawn at 2x
+		set FontNext2=tuiFontScale(f80, 3, 5)		// next stop: 24 px, drawn at 2x
+	);
+	echoLn strFormat("> strip map for the * train, going *", Route, Direction);
+	if Snapshot<>nil then (
+		set Screen=bitmapCreate(SCREEN_W, SCREEN_H, BG);
+		refresh();
+		nil
+	)
+	else (
+		uiStart(0, 0, SCREEN_W, SCREEN_H, if Fullscreen then UI_FULLSCREEN else UI_NORMAL, strFormat("* train", Route));
+		uiOnClose(lambda()= exit());
+		uiOnKeyDown(#onKey);
+		set Screen=uiBuffer();
+		render();
+		refreshLoop();
+		clockLoop();
+		nil
+	);;

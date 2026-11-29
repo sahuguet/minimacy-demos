@@ -268,6 +268,98 @@ fun tuiRing(bmp, cx, cy, d, thick, frac, fill, track, arc)=
 	) -> b in
 	bitmapBlit(bmp, cx-d/2, cy-d/2, b, 0, 0, nil, nil, BLEND_ALPHA);;
 
+//---------------- 45-degree text (strip maps)
+//
+// Minimacy has no rotation. A rotation is the product of three shears (A. Paeth, 1986):
+//   R(t) = ShearX(tan(t/2)) . ShearY(-sin t) . ShearX(tan(t/2))
+// and a shear only moves whole rows (or columns) sideways, which bitmapBlit does natively:
+// h + w + h one-pixel-high/wide blits instead of a loop over every pixel. Here t = 45 degrees
+// counterclockwise on screen, so the text climbs to the right. Work is done on white "masks"
+// (the shape is in the alpha channel), drawn at 2x and smoothed down, then tinted when drawn,
+// exactly like core.2d.font draws glyphs.
+
+const _TAN=414;;	// tan(22.5 degrees) x 1000
+const _SIN=707;;	// sin(45 degrees) x 1000
+fun _r(v)= (v+500)/1000;;
+fun _even(v)= v+(v&1);;
+
+// rotate a mask 45 degrees; returns [rotated mask, x, y] where (ax, ay) of the source landed
+fun tuiRotate45(mask, ax, ay)=
+	let bitmapW(mask) -> w in
+	let bitmapH(mask) -> h in
+	let w+_r(_TAN*h)+2 -> W1 in
+	let _r(_SIN*W1)+1 -> O2 in
+	let _even(h+O2+2) -> H2 in
+	let _r(_TAN*O2)+2 -> C3 in
+	let _even(W1+_r(_TAN*H2)+4) -> W3 in
+	let bitmapCreate(W1, h, 0x00ffffff) -> b1 in
+	let bitmapCreate(W1, H2, 0x00ffffff) -> b2 in
+	let bitmapCreate(W3, H2, 0x00ffffff) -> b3 in
+	(
+		for y=0;y<h do bitmapBlit(b1, _r(_TAN*y), y, mask, 0, y, w, 1, nil);		// shear X
+		for x=0;x<W1 do bitmapBlit(b2, x, O2-_r(_SIN*x), b1, x, 0, 1, h, nil);	// shear Y
+		for y=0;y<H2 do bitmapBlit(b3, _r(_TAN*y)-_r(_TAN*O2)+C3, y, b2, 0, y, W1, 1, nil);	// shear X
+		let ax+_r(_TAN*ay) -> x1 in
+		let ay+O2-_r(_SIN*x1) -> y2 in
+		[b3, x1+_r(_TAN*y2)-_r(_TAN*O2)+C3, y2]
+	);;
+
+// white mask of a string: glyph alpha only (BLEND_MAX keeps overlapping glyphs intact)
+fun tuiTextMask(tf, str, pad)=
+	let tf.fontTF -> font in
+	let bitmapCreate(tuiTextWidth(tf, str)+2*pad, fontH(font)+2*pad, 0x00ffffff) -> mask in
+	let pad -> x in
+	(
+		for i=0;i<strLength(str) do
+			let font.charsF[strGet(str, i)] -> g in
+			if g<>nil then (
+				bitmapBlit(mask, x-g[DX], pad, font.bmpF, g[BBX], g[BBY], g[BBW], g[BBH], BLEND_MAX);
+				set x=x+g[W]
+			);
+		mask
+	);;
+
+// rotate a 2x mask, smooth it down to 1x; returns [mask, x, y] like tuiRotate45 (1x coordinates)
+fun _rotate45Half(mask2, ax2, ay2)=
+	let tuiRotate45(mask2, ax2, ay2) -> [rot2, x2, y2] in
+	let bitmapCreate(bitmapW(rot2)/2, bitmapH(rot2)/2, 0x00ffffff) -> rot in
+	(
+		bitmapResize(rot, rot2, true);
+		[rot, x2/2, y2/2]
+	);;
+
+var _AnchorCache=hashmapCreate(6);;	// where the anchor point of each cached rotated mask is
+
+fun _drawMask(bmp, x, y, m, color)=
+	let m -> [mask, mx, my] in
+	bitmapColoredBlit(bmp, x-mx, y-my, mask, 0, 0, bitmapW(mask), bitmapH(mask), BLEND_ALPHA, 0xff000000|color, BLEND_MUL);;
+
+// text climbing at 45 degrees from (x, y) = start of its baseline. tf2: the font at TWICE the
+// wanted size (e.g. a 40-px TFont for 20-px text): drawn at 2x, then smoothed. Cached.
+fun tuiText45(bmp, x, y, str, tf2, color)=
+	let _cached(strFormat("t45/*/*", tuiFontH(tf2), str), lambda()=
+		let tuiTextMask(tf2, str, 4) -> mask in
+		let _rotate45Half(mask, 4, 4+tf2.capBottomTF) -> [rot, rx, ry] in
+		(hashmapSet(_AnchorCache, strFormat("t45/*/*", tuiFontH(tf2), str), {rx, ry}); rot)
+	) -> rot in
+	let hashmapGet(_AnchorCache, strFormat("t45/*/*", tuiFontH(tf2), str)) -> a in
+	_drawMask(bmp, x, y, [rot, a[0], a[1]], color);;
+
+// a rounded bar (length x thickness, 1x pixels) climbing at 45 degrees from (x, y) = the middle
+// of its starting end; for highlighting a label on a strip map. Cached.
+fun tuiBar45(bmp, x, y, length, thick, color)=
+	let strFormat("b45/*/*", length, thick) -> key in
+	let _cached(key, lambda()=
+		let bitmapCreate(2*length, 2*thick, 0xffffffff) -> mask in
+		(
+			bitmapCorners(mask, thick, 0);
+			let _rotate45Half(mask, 0, thick) -> [rot, rx, ry] in
+			(hashmapSet(_AnchorCache, key, {rx, ry}); rot)
+		)
+	) -> rot in
+	let hashmapGet(_AnchorCache, key) -> a in
+	_drawMask(bmp, x, y, [rot, a[0], a[1]], color);;
+
 //---------------- marquee (scrolling ticker)
 
 // The text is rendered once into a long strip, after a blank gap the width of the

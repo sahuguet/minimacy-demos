@@ -1,0 +1,588 @@
+{
+ "id": "132600_A..S74R",
+ "route": {
+  "id": "A"
+ },
+ "stopTimes": [
+  {
+   "stop": {
+    "id": "A02S",
+    "name": "Inwood-207 St"
+   },
+   "arrival": {
+    "time": "1795921560"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A03S",
+    "name": "Dyckman St"
+   },
+   "arrival": {
+    "time": "1795921650"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A05S",
+    "name": "190 St"
+   },
+   "arrival": {
+    "time": "1795921770"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A06S",
+    "name": "181 St"
+   },
+   "arrival": {
+    "time": "1795921890"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A07S",
+    "name": "175 St"
+   },
+   "arrival": {
+    "time": "1795921950"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A09S",
+    "name": "168 St"
+   },
+   "arrival": {
+    "time": "1795922070"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A10S",
+    "name": "163 St-Amsterdam Av"
+   },
+   "arrival": {
+    "time": "1795922160"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A11S",
+    "name": "155 St"
+   },
+   "arrival": {
+    "time": "1795922250"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A12S",
+    "name": "145 St"
+   },
+   "arrival": {
+    "time": "1795922340"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A14S",
+    "name": "135 St"
+   },
+   "arrival": {
+    "time": "1795922460"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A15S",
+    "name": "125 St"
+   },
+   "arrival": {
+    "time": "1795922550"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A16S",
+    "name": "116 St"
+   },
+   "arrival": {
+    "time": "1795922640"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A17S",
+    "name": "Cathedral Pkwy (110 St)"
+   },
+   "arrival": {
+    "time": "1795922730"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A18S",
+    "name": "103 St"
+   },
+   "arrival": {
+    "time": "1795922790"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A19S",
+    "name": "96 St"
+   },
+   "arrival": {
+    "time": "1795922880"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A20S",
+    "name": "86 St"
+   },
+   "arrival": {
+    "time": "1795922970"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A21S",
+    "name": "81 St-Museum of Natural History"
+   },
+   "arrival": {
+    "time": "1795923060"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A22S",
+    "name": "72 St"
+   },
+   "arrival": {
+    "time": "1795923150"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A24S",
+    "name": "59 St-Columbus Circle"
+   },
+   "arrival": {
+    "time": "1795923240"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A25S",
+    "name": "50 St"
+   },
+   "arrival": {
+    "time": "1795923330"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A27S",
+    "name": "42 St-Port Authority Bus Terminal"
+   },
+   "arrival": {
+    "time": "1795923450"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A28S",
+    "name": "34 St-Penn Station"
+   },
+   "arrival": {
+    "time": "1795923510"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A30S",
+    "name": "23 St"
+   },
+   "arrival": {
+    "time": "1795923600"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A31S",
+    "name": "14 St"
+   },
+   "arrival": {
+    "time": "1795923690"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A32S",
+    "name": "W 4 St-Wash Sq"
+   },
+   "arrival": {
+    "time": "1795923810"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A33S",
+    "name": "Spring St"
+   },
+   "arrival": {
+    "time": "1795923900"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A34S",
+    "name": "Canal St"
+   },
+   "arrival": {
+    "time": "1795923990"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A36S",
+    "name": "Chambers St"
+   },
+   "arrival": {
+    "time": "1795924110"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A38S",
+    "name": "Fulton St"
+   },
+   "arrival": {
+    "time": "1795924230"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A40S",
+    "name": "High St"
+   },
+   "arrival": {
+    "time": "1795924410"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A41S",
+    "name": "Jay St-MetroTech"
+   },
+   "arrival": {
+    "time": "1795924530"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A42S",
+    "name": "Hoyt-Schermerhorn Sts"
+   },
+   "arrival": {
+    "time": "1795924620"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A43S",
+    "name": "Lafayette Av"
+   },
+   "arrival": {
+    "time": "1795924740"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A44S",
+    "name": "Clinton-Washington Avs"
+   },
+   "arrival": {
+    "time": "1795924830"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A45S",
+    "name": "Franklin Av"
+   },
+   "arrival": {
+    "time": "1795924920"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A46S",
+    "name": "Nostrand Av"
+   },
+   "arrival": {
+    "time": "1795924980"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A47S",
+    "name": "Kingston-Throop Avs"
+   },
+   "arrival": {
+    "time": "1795925100"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A48S",
+    "name": "Utica Av"
+   },
+   "arrival": {
+    "time": "1795925190"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A49S",
+    "name": "Ralph Av"
+   },
+   "arrival": {
+    "time": "1795925310"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A50S",
+    "name": "Rockaway Av"
+   },
+   "arrival": {
+    "time": "1795925400"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A51S",
+    "name": "Broadway Junction"
+   },
+   "arrival": {
+    "time": "1795925490"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A52S",
+    "name": "Liberty Av"
+   },
+   "arrival": {
+    "time": "1795925610"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A53S",
+    "name": "Van Siclen Av"
+   },
+   "arrival": {
+    "time": "1795925700"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A54S",
+    "name": "Shepherd Av"
+   },
+   "arrival": {
+    "time": "1795925790"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A55S",
+    "name": "Euclid Av"
+   },
+   "arrival": {
+    "time": "1795925910"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A57S",
+    "name": "Grant Av"
+   },
+   "arrival": {
+    "time": "1795926030"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A59S",
+    "name": "80 St"
+   },
+   "arrival": {
+    "time": "1795926120"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A60S",
+    "name": "88 St"
+   },
+   "arrival": {
+    "time": "1795926210"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "A61S",
+    "name": "Rockaway Blvd"
+   },
+   "arrival": {
+    "time": "1795926300"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "H02S",
+    "name": "Aqueduct-N Conduit Av"
+   },
+   "arrival": {
+    "time": "1795926540"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "H03S",
+    "name": "Howard Beach-JFK Airport"
+   },
+   "arrival": {
+    "time": "1795926660"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "H04S",
+    "name": "Broad Channel"
+   },
+   "arrival": {
+    "time": "1795927050"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "H06S",
+    "name": "Beach 67 St"
+   },
+   "arrival": {
+    "time": "1795927380"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "H07S",
+    "name": "Beach 60 St"
+   },
+   "arrival": {
+    "time": "1795927650"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "H08S",
+    "name": "Beach 44 St"
+   },
+   "arrival": {
+    "time": "1795927860"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "H09S",
+    "name": "Beach 36 St"
+   },
+   "arrival": {
+    "time": "1795927950"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "H10S",
+    "name": "Beach 25 St"
+   },
+   "arrival": {
+    "time": "1795928070"
+   },
+   "future": true
+  },
+  {
+   "stop": {
+    "id": "H11S",
+    "name": "Far Rockaway-Mott Av"
+   },
+   "arrival": {
+    "time": "1795928160"
+   },
+   "future": true
+  }
+ ]
+}
